@@ -31,11 +31,11 @@ def log():
 def packet(bin_number):
     # EmulatorController.injectAudio, 48 kHz mono signed little-endian PCM.
     # One packet is exactly 1024 samples. AudioFormat fields 1,3,4 set
-    # rate, signed16 and real-time mode. AudioPacket fields 1 and 3
+    # rate, signed16 and buffered delivery. AudioPacket fields 1 and 3
     # carry that format and a length-delimited 2048-byte block.
     samples = (round(12000 * math.sin(math.tau * bin_number * n / 1024))
                for n in range(1024))
-    return bytes.fromhex("0a 08 08 80 f7 02 18 01 20 01 1a 80 10") + struct.pack("<1024h", *samples)
+    return bytes.fromhex("0a 08 08 80 f7 02 18 01 20 00 1a 80 10") + struct.pack("<1024h", *samples)
 
 
 def photograph(name):
@@ -101,9 +101,13 @@ def trial(variant):
     tones = {k: packet(k) for k in (0, 4, 12)}
     tone = 0
     def blocks():
+        # Keep a short lead to absorb scheduler jitter without building an
+        # unbounded backlog or overwriting previously queued packets.
+        deadline = time.monotonic() - 0.16
         while tone is not None:
             yield tones[tone]
-            time.sleep(1024/48000)
+            deadline += 1024/48000
+            time.sleep(max(0, deadline-time.monotonic()))
 
     with grpc.insecure_channel("127.0.0.1:8554") as channel:
         grpc.channel_ready_future(channel).result(timeout=10)
@@ -116,8 +120,11 @@ def trial(variant):
                 injection.result()
                 raise RuntimeError("Injection stopped before screenshot")
             before = len(log().splitlines())
-            time.sleep(2)
-            images.append(photograph(variant + "-" + label))
+            shots = []
+            for suffix in ("-first", "", "-last"):
+                time.sleep(0.55)
+                shots.append(photograph(variant + "-" + label + suffix))
+            images.append(shots)
             records = "\n".join(log().splitlines()[before:])
             rms = [float(x) for x in re.findall(r"input_rms=([0-9.eE+-]+)", records)]
             peaks.append([int(k) for k in re.findall(r"p1=(\d+):", records)])
@@ -131,12 +138,15 @@ def trial(variant):
     if variant == "cpu":
         assert 4 in peaks[1] and 12 in peaks[2], peaks
     assert VERSION == 9
-    for (image, gold), expected in zip(images, (0, 4, 12, 0)):
+    for shots, expected in zip(images, (0, 4, 12, 0)):
         if expected:
-            assert max(image) >= 20 and image.index(max(image))+1 == expected, image
-            assert gold >= 100, gold
+            matches = sum(max(image) >= 20 and image.count(max(image)) == 1 and
+                          image.index(max(image))+1 == expected and gold >= 100
+                          for image, gold in shots)
+            print("Unique peak at bin", expected, "in", matches, "of 3 screenshots")
+            assert matches >= 2, shots
         else:
-            assert max(image) < 10 and gold < 10, (image, gold)
+            assert all(max(image) < 10 and gold < 10 for image, gold in shots), shots
     for cycle in range(2):
         before = log()
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
