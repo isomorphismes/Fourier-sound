@@ -33,10 +33,10 @@ jobs:
       - run: sudo chmod 666 /dev/kvm
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: 34
+          api-level: 35
           target: google_apis
           arch: x86_64
-          emulator-options: -no-window -no-snapshot -no-boot-anim -memory 2048 -gpu swiftshader_indirect -grpc 8554
+          emulator-options: -no-window -no-snapshot -no-boot-anim -memory 2048 -gpu swangle -grpc 8554
           disable-animations: true
           script: /usr/bin/python3 -u tests/emulator_voice.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
