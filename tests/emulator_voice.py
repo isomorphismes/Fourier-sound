@@ -54,8 +54,12 @@ def photograph(name):
             if abs(r-168) < 6 and abs(g-213) < 6 and abs(b-186) < 6:
                 height += 1
         heights.append(height)
-    print(name, w, h, "meter heights", heights, flush=True)
-    return heights
+    # The horizontal indicator must also react, even without the FFT bins.
+    gold = max(sum(abs(r-232) < 8 and abs(g-203) < 8 and abs(b-139) < 8
+                   for r, g, b in (frame.getpixel((x, y)) for x in range(w)))
+               for y in range(4*h//5, h))
+    print(name, w, h, "meter heights", heights, "peak width", gold, flush=True)
+    return heights, gold
 
 
 def trial(variant):
@@ -70,11 +74,21 @@ def trial(variant):
                                     "verify", "--print-certs", str(apk)], text=True)
     assert "de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9" in cert
     print("APK", variant, SOURCE, digest, flush=True)
-    assert "Success" in adb("install", "-r", "-g", str(apk))
+    assert "Success" in adb("install", "-r", str(apk))
     installed = adb("shell", "pm", "path", PACKAGE).removeprefix("package:")
     assert adb("shell", "sha256sum", installed).split()[0] == digest
     adb("logcat", "-c")
     activity = PACKAGE + "/android.app.NativeActivity"
+    # This is an isolated, clean emulator. The first launch lacks the grant.
+    adb("shell", "am", "start", "-W", "-n", activity)
+    time.sleep(2)
+    initial = log()
+    (OUT / (variant+"-before-grant.log")).write_text(initial)
+    assert "VOICE_APP started" in initial and "VOICE_STARTED" not in initial
+    assert "VOICE_FRAME" not in initial
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "pm", "grant", PACKAGE, "android.permission.RECORD_AUDIO")
+    adb("logcat", "-c")
     print(adb("shell", "am", "start", "-W", "-n", activity), flush=True)
     time.sleep(3)
     print(log()[-1600:], flush=True)
@@ -116,18 +130,24 @@ def trial(variant):
     assert min(levels[1:3]) > 0.05, levels
     if variant == "cpu":
         assert 4 in peaks[1] and 12 in peaks[2], peaks
-    if VERSION >= 9:
-        for image, expected in zip(images, (0, 4, 12, 0)):
-            if expected:
-                assert max(image) >= 20 and image.index(max(image))+1 == expected, image
-            else:
-                assert max(image) < 10, image
-    adb("shell", "input", "keyevent", "KEYCODE_HOME")
-    time.sleep(2)
-    assert "VOICE_MIC_CLOSE stop=audio ready close=audio ready" in log()
-    adb("shell", "am", "start", "-W", "-n", activity)
-    time.sleep(3)
-    assert log().count("VOICE_STARTED") >= 2 and "VOICE_FRAME" in log().rsplit("VOICE_STARTED", 1)[1]
+    assert VERSION == 9
+    for (image, gold), expected in zip(images, (0, 4, 12, 0)):
+        if expected:
+            assert max(image) >= 20 and image.index(max(image))+1 == expected, image
+            assert gold >= 100, gold
+        else:
+            assert max(image) < 10 and gold < 10, (image, gold)
+    for cycle in range(2):
+        before = log()
+        adb("shell", "input", "keyevent", "KEYCODE_HOME")
+        time.sleep(2)
+        closed = log()
+        assert closed.count("VOICE_MIC_CLOSE stop=audio ready close=audio ready") > before.count("VOICE_MIC_CLOSE")
+        adb("shell", "am", "start", "-W", "-n", activity)
+        time.sleep(3)
+        resumed = log()
+        assert resumed.count("VOICE_STARTED") > before.count("VOICE_STARTED")
+        assert "VOICE_FRAME" in resumed.rsplit("VOICE_STARTED", 1)[1]
     assert "_ERROR" not in log()
     print("EMULATOR_TESTED", variant, "signal, quiet recovery, pause and reacquisition", flush=True)
 
