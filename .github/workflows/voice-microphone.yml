@@ -1,0 +1,47 @@
+name: Voice microphone to screen
+on:
+  push:
+    branches: ['verify/voice-input']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VOICE_SOURCE: 8315bf41dcf97cf7b0e5795034b5090cfafc4ed5
+      VOICE_VERSION: '7'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 42005343051
+          name: fourier-audio-x86_64-${{ env.VOICE_SOURCE }}
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Install host-only microphone test dependencies from Ubuntu
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install --no-install-recommends -y python3-grpcio python3-pil
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'build-tools;36.0.0'
+      - run: sudo chmod 666 /dev/kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -no-snapshot -no-boot-anim -memory 2048 -gpu swiftshader_indirect -grpc 8554
+          disable-animations: true
+          script: /usr/bin/python3 -u tests/emulator_voice.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: voice-panel-v${{ env.VOICE_VERSION }}-${{ env.VOICE_SOURCE }}
+          path: observed
+          if-no-files-found: error
