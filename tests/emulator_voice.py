@@ -135,15 +135,10 @@ def trial(variant):
 assert adb("shell", "getprop", "ro.kernel.qemu") == "1"
 assert adb("shell", "getprop", "ro.product.cpu.abi") == "x86_64"
 print(adb("shell", "getprop", "ro.build.fingerprint"), flush=True)
-failed = []
-for variant in ("cpu", "gpu"):
-    try:
-        trial(variant)
-    except Exception:
-        import traceback
-        traceback.print_exc()
-        failed.append(variant)
-    finally:
-        (OUT / (variant+".log")).write_text(log())
-        adb("shell", "am", "force-stop", PACKAGE)
-assert not failed, failed
+variant = os.environ["VOICE_VARIANT"]
+assert variant in ("cpu", "gpu")
+try:
+    trial(variant)
+finally:
+    (OUT / (variant+".log")).write_text(log())
+    adb("shell", "am", "force-stop", PACKAGE)

@@ -9,8 +9,13 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [gpu, cpu]
     timeout-minutes: 15
     env:
+      VOICE_VARIANT: ${{ matrix.variant }}
       VOICE_SOURCE: 8315bf41dcf97cf7b0e5795034b5090cfafc4ed5
       VOICE_VERSION: '7'
     steps:
@@ -42,6 +47,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: voice-panel-v${{ env.VOICE_VERSION }}-${{ env.VOICE_SOURCE }}
+          name: voice-panel-${{ matrix.variant }}-v${{ env.VOICE_VERSION }}-${{ env.VOICE_SOURCE }}
           path: observed
           if-no-files-found: error
