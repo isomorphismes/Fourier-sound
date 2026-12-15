@@ -28,6 +28,11 @@ struct gpu_voice_pipeline *gpu_voice_pipeline_create(
 
 void gpu_voice_pipeline_destroy(struct gpu_voice_pipeline **pipeline);
 
+/* Set the complex rectangle for subsequent draws. Its centre is in field
+ * coordinates, with zoom 1 at the origin restoring the original domain. */
+void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
+    float zoom, float center_real, float center_imaginary);
+
 enum gpu_voice_result gpu_voice_pipeline_render(
     struct gpu_voice_pipeline *pipeline,
     const float *samples,

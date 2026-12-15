@@ -12,6 +12,7 @@
 #include "wegert.h"
 #include "charcoal.h"
 #include "voice_level.h"
+#include "voice_view.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -49,6 +50,7 @@ struct spectral_peak {
 };
 
 struct application {
+    struct voice_view view;
     struct android_app *app;
     audio_input *input;
     struct audio_properties properties;
@@ -228,6 +230,7 @@ static struct complex_value evaluate_ick_polynomial(const void *state, struct co
 #endif
 
 static bool render_spectral_field(const struct complex_value coefficients[SAMPLE_COUNT],
+                                   const struct voice_view *view,
                                    struct rgb24 pixels[RENDER_PIXELS])
 {
 #ifdef FOURIER_USE_ICK_POLYNOMIAL
@@ -241,8 +244,10 @@ static bool render_spectral_field(const struct complex_value coefficients[SAMPLE
     struct fourier_polynomial polynomial = {coefficients, SAMPLE_COUNT, TERM_COUNT};
     struct complex_mapping mapping = {&polynomial, fourier_polynomial_evaluate};
 #endif
-    struct complex_plot_domain domain = {FIELD_X_RADIUS, FIELD_Y_RADIUS, RENDER_WIDTH, RENDER_HEIGHT};
-    return complex_plot_raster(mapping, domain, pixels, RENDER_PIXELS);
+    struct complex_plot_domain domain = {FIELD_X_RADIUS ÷ view->zoom,
+        FIELD_Y_RADIUS ÷ view->zoom, RENDER_WIDTH, RENDER_HEIGHT};
+    struct complex_value center = {view->real, view->imaginary};
+    return complex_plot_raster_at(mapping, domain, center, pixels, RENDER_PIXELS);
 }
 
 static struct rgb24 meter_color(uint32_t argb)
@@ -293,7 +298,7 @@ static bool render_voice(struct application *a)
     if (frame_number == 1U || frame_number % 20U == 0U)
         log_spectrum(a, coefficients, input_rms, framed_rms, frame_number);
     struct rgb24 pixels[RENDER_PIXELS];
-    if (!render_spectral_field(coefficients, pixels)) return false;
+    if (!render_spectral_field(coefficients, &a->view, pixels)) return false;
     draw_voice_levels(pixels, coefficients, voice_peak_width(a->peak));
 
     enum native_window_output_result result = android_window_present_rgb24(
@@ -367,10 +372,12 @@ static void command(struct android_app *app, int32_t code)
     struct application *a = app->userData;
     switch (code) {
     case APP_CMD_INIT_WINDOW:
+        voice_window(&a->view, app->window);
         a->window_ready = true;
         start_if_ready(a);
         break;
     case APP_CMD_TERM_WINDOW:
+        voice_cancel(&a->view);
         a->window_ready = false;
         close_input(a);
         break;
@@ -383,10 +390,12 @@ static void command(struct android_app *app, int32_t code)
         start_if_ready(a);
         break;
     case APP_CMD_LOST_FOCUS:
+        voice_cancel(&a->view);
         a->focused = false;
         close_input(a);
         break;
     case APP_CMD_PAUSE:
+        voice_cancel(&a->view);
         a->resumed = false;
         close_input(a);
         break;
@@ -403,9 +412,10 @@ static void consume(struct application *a)
 
 void android_main(struct android_app *app)
 {
-    struct application a = {.app = app};
+    struct application a = {.app = app, .view = {.zoom = 1.0f}};
     app->userData = &a;
     app->onAppCmd = command;
+    app->onInputEvent = handle_touch;
 
     LOG("VOICE_APP started");
     a.validation_passed = coefficient_self_test();
@@ -444,6 +454,7 @@ void android_main(struct android_app *app)
 
     close_input(&a);
     app->onAppCmd = NULL;
+    app->onInputEvent = NULL;
     app->userData = NULL;
     LOG("VOICE_APP stopped");
 }

@@ -13,6 +13,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Use the Ubuntu archive for build dependencies on this runner
+        run: |
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee /etc/apt/apt.conf.d/99ubuntu-only
       - uses: isomorphisms/ai-ci/ick-host@903b2cb27ea572c9c6cb2ffa9f39e0fbf06ec9f8
         id: ick
       - name: Deterministic host and simulated backend tests
@@ -94,6 +98,10 @@ jobs:
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018'
+      - name: Use the Ubuntu archive for build dependencies on this runner
+        run: |
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee /etc/apt/apt.conf.d/99ubuntu-only
       - name: Qualify ICK against the existing fortified Android profile
         uses: isomorphisms/ai-ci/ick-android@903b2cb27ea572c9c6cb2ffa9f39e0fbf06ec9f8
         id: android-ick
@@ -123,8 +131,8 @@ jobs:
             build/fourier-voice-${{ matrix.abi }}.apk.sha256
             build/*-${{ matrix.abi }}.receipt.tsv
             build/source-commit.txt
-            build/fourier-voice-*-v9.apk*
-            build/*-v9.receipt.tsv
+            build/fourier-voice-*-v10.apk*
+            build/*-v10.receipt.tsv
             build/measured/${{ matrix.abi }}/
             build/freestanding/${{ matrix.abi }}/
           if-no-files-found: error

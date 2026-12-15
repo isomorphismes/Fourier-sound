@@ -6,6 +6,7 @@
 #include "framing.h"
 #include "gpu_voice_pipeline.h"
 #include "voice_level.h"
+#include "voice_view.h"
 #include "pcm_block.h"
 
 #include <inttypes.h>
@@ -27,6 +28,7 @@
 bool microphone_permission(ANativeActivity *activity);
 
 struct application {
+    struct voice_view view;
     struct android_app *app;
     audio_input *input;
     struct gpu_voice_pipeline *gpu;
@@ -82,6 +84,7 @@ static bool render_voice(struct application *a)
         return false;
 
     if (!prepare_gpu(a)) return false;
+    gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary);
     enum gpu_voice_result result =
         gpu_voice_pipeline_render_live(a->gpu, samples, SAMPLE_COUNT,
                                        voice_peak_width(a->peak));
@@ -151,10 +154,12 @@ static void command(struct android_app *app, int32_t code)
     struct application *a = app->userData;
     switch (code) {
     case APP_CMD_INIT_WINDOW:
+        voice_window(&a->view, app->window);
         a->window_ready = true;
         start_if_ready(a);
         break;
     case APP_CMD_TERM_WINDOW:
+        voice_cancel(&a->view);
         a->window_ready = false;
         close_input(a);
         close_gpu(a);
@@ -168,10 +173,12 @@ static void command(struct android_app *app, int32_t code)
         start_if_ready(a);
         break;
     case APP_CMD_LOST_FOCUS:
+        voice_cancel(&a->view);
         a->focused = false;
         close_input(a);
         break;
     case APP_CMD_PAUSE:
+        voice_cancel(&a->view);
         a->resumed = false;
         close_input(a);
         break;
@@ -188,9 +195,10 @@ static void consume(struct application *a)
 
 void android_main(struct android_app *app)
 {
-    struct application a = {.app = app};
+    struct application a = {.app = app, .view = {.zoom = 1.0f}};
     app->userData = &a;
     app->onAppCmd = command;
+    app->onInputEvent = handle_touch;
 
     LOG("VOICE_APP started path=gpu-resident");
     while (!app->destroyRequested) {
@@ -208,6 +216,7 @@ void android_main(struct android_app *app)
     close_input(&a);
     close_gpu(&a);
     app->onAppCmd ← NULL;
+    app->onInputEvent = NULL;
     app->userData ← NULL;
     LOG("VOICE_APP stopped");
 }

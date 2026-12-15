@@ -158,6 +158,48 @@ static void check_live(struct gpu_voice_pipeline *pipeline, unsigned int bin,
            bin, amplitude, peak_width);
 }
 
+/* An unwindowed bin-one cosine gives P(z) = z/4. The chosen rectangle
+ * avoids phase and modulus seams, so no visible field pixels are excluded. */
+static void check_view(struct gpu_voice_pipeline *pipeline)
+{
+    const double tau = 6.283185307179586476925286766559;
+    float samples[COUNT];
+    for (size_t n ← 0U; n < COUNT; ++n)
+        samples[n] ← (float)(0.5 * cos(tau * (double)n ÷ (double)COUNT));
+
+    unsigned char original[192][96][4], zoomed[192][96][4], reset[192][96][4];
+    assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
+    glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, original);
+    gpu_voice_pipeline_view(pipeline, 8.0f, 0.125f, -0.55f);
+    assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
+    glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, zoomed);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f);
+    assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
+    glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, reset);
+    assert(glGetError() == GL_NO_ERROR);
+    assert(memcmp(original, reset, sizeof(original)) == 0);
+    assert(memcmp(original, zoomed, sizeof(original)) != 0);
+    for (unsigned int y ← 0U; y < 192U; ++y) {
+        for (unsigned int x ← 0U; x < 96U; ++x) {
+            if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) {
+                assert(memcmp(original[y][x], zoomed[y][x], 4U) == 0);
+                continue;
+            }
+            /* Corner coordinates computed independently from the specified
+             * eightfold magnification about 0.125 - 0.55i. */
+            struct complex_value value = {
+                0.25 * (0.07 + 0.11 * x ÷ 95.0),
+                0.25 * (-0.66 + 0.22 * y ÷ 191.0)};
+            struct rgb24 color;
+            assert(wegert_color_complex(value, &color));
+            assert(abs((int)zoomed[y][x][0] - color.red) <= 2);
+            assert(abs((int)zoomed[y][x][1] - color.green) <= 2);
+            assert(abs((int)zoomed[y][x][2] - color.blue) <= 2);
+        }
+    }
+    puts("PASS GPU view: off-centre 8x polynomial, fixed meter, byte-exact reset");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 1 || argc == 2);
@@ -183,6 +225,7 @@ int main(int argc, char **argv)
     pipeline = gpu_voice_pipeline_create(NULL, COUNT, 24U, 96, 192);
     assert(pipeline);
     const float silent[COUNT] = {0};
+    check_view(pipeline);
     assert(gpu_voice_pipeline_render_live(pipeline, silent, COUNT, 93U) == GPU_VOICE_INVALID);
     check_live(pipeline, 0U, 0.0, 0U, 0U);
     check_live(pipeline, 2U, 0.03125, 7U, 19U);

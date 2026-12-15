@@ -5,6 +5,19 @@
  * Only the owner thread drains PCM and presents a frame. */
 static bool render_voice(struct application *a);
 
+/* Both callbacks run on the app looper. Only fresh audio triggers a draw. */
+static int32_t handle_touch(struct android_app *app, AInputEvent *event)
+{
+    struct application *a = app->userData;
+    if (!a || !a->focused || !a->window_ready || !a->resumed) return 0;
+    struct voice_view *v = &a->view;
+    float zoom = v->zoom, real = v->real, imaginary = v->imaginary;
+    int32_t handled = voice_touch(v, event);
+    if (v->zoom != zoom || v->real != real || v->imaginary != imaginary)
+        LOG("VOICE_VIEW zoom=%.6f center=(%.7f,%.7f)", v->zoom, v->real, v->imaginary);
+    return handled;
+}
+
 static int64_t now_ms(void)
 {
     struct timespec value;

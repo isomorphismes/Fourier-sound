@@ -18,18 +18,28 @@ static bool complex_plot_sample(struct complex_mapping mapping, struct complex_v
     return wegert_color_complex(value, pixel);
 }
 
-bool complex_plot_raster(struct complex_mapping mapping, struct complex_plot_domain domain,
-                         struct rgb24 *pixels, size_t capacity)
+bool complex_plot_raster_at(struct complex_mapping mapping, struct complex_plot_domain domain,
+                            struct complex_value center, struct rgb24 *pixels, size_t capacity)
 {
     if (!mapping.evaluate || !pixels || domain.width < 2U || domain.height < 2U ||
         domain.width > SIZE_MAX ÷ domain.height || capacity < domain.width * domain.height ||
+        !isfinite(center.real) || !isfinite(center.imaginary) ||
         !isfinite(domain.x_radius) || !isfinite(domain.y_radius) ||
         domain.x_radius <= 0.0 || domain.y_radius <= 0.0) return false;
     for (size_t row = 0U; row < domain.height; ++row)
         for (size_t column = 0U; column < domain.width; ++column) {
             struct complex_value point = complex_plot_point(domain, row, column);
+            point.real += center.real;
+            point.imaginary += center.imaginary;
             if (!complex_plot_sample(mapping, point, &pixels[row * domain.width + column]))
                 return false;
         }
     return true;
+}
+
+bool complex_plot_raster(struct complex_mapping mapping, struct complex_plot_domain domain,
+                         struct rgb24 *pixels, size_t capacity)
+{
+    return complex_plot_raster_at(mapping, domain, (struct complex_value){0.0, 0.0},
+                                  pixels, capacity);
 }

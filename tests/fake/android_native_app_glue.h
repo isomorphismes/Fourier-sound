@@ -2,6 +2,7 @@
 #define FOURIER_TEST_APP_GLUE_H
 #include <stdint.h>
 #include <android/native_window.h>
+#include <android/input.h>
 typedef struct ANativeActivity { int unused; } ANativeActivity;
 typedef struct ALooper { int unused; } ALooper;
 struct android_app;
@@ -11,6 +12,7 @@ struct android_poll_source {
 struct android_app {
     void *userData;
     void (*onAppCmd)(struct android_app *, int32_t);
+    int32_t (*onInputEvent)(struct android_app *, AInputEvent *);
     ANativeActivity *activity;
     ALooper *looper;
     ANativeWindow *window;

@@ -35,6 +35,8 @@ static unsigned int opens, starts, stops, closes, frames, finishes, step;
 static unsigned int coefficient_diagnostics, polynomial_diagnostics;
 static int ready_fd;
 static int32_t pending_command;
+int32_t ANativeWindow_getWidth(ANativeWindow *window) { assert(window); return 400; }
+int32_t ANativeWindow_getHeight(ANativeWindow *window) { assert(window); return 800; }
 
 #ifndef FOURIER_TEST_GPU
 static bool startup_fft(const float *samples, size_t count,
@@ -156,6 +158,13 @@ int ALooper_removeFd(ALooper *looper, int fd)
  * separately exercises the actual shader and inspects every live pixel. */
 struct gpu_voice_pipeline { bool ready; };
 static struct gpu_voice_pipeline driver;
+void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline, float zoom,
+                             float real, float imaginary)
+{
+    assert(pipeline == &driver && driver.ready);
+    assert(zoom >= 1.0f && zoom <= 32.0f);
+    assert(fabsf(real) <= 0.44f && fabsf(imaginary) <= 0.88f);
+}
 struct gpu_voice_pipeline *gpu_voice_pipeline_create(ANativeWindow *window,
     size_t count, size_t terms, int width, int height)
 {
@@ -267,7 +276,7 @@ static void run_startup(bool coefficient_failure, bool polynomial_failure)
     assert(ready_fd >= 0);
     android_main(&app);
     assert(close(ready_fd) == 0);
-    assert(app.userData == NULL && app.onAppCmd == NULL);
+    assert(app.userData == NULL && app.onAppCmd == NULL && app.onInputEvent == NULL);
     assert(coefficient_diagnostics == (coefficient_failure ? 1U : 0U));
     assert(polynomial_diagnostics == (polynomial_failure ? 1U : 0U));
     if (coefficient_failure || polynomial_failure) {
@@ -281,13 +290,64 @@ static void run_startup(bool coefficient_failure, bool polynomial_failure)
     }
 }
 
+static void check_view(struct application *a)
+{
+    struct android_app *app = a->app;
+    app->userData = a;
+    voice_window(&a->view, app->window);
+    AInputEvent e = {.count = 1U, .x = {200, 300}, .y = {300, 300}};
+    assert(handle_touch(app, &e) == 0);
+    e.type = AINPUT_EVENT_TYPE_MOTION;
+    assert(handle_touch(app, &e));
+    e.count = 2U;
+    e.action = AMOTION_EVENT_ACTION_POINTER_DOWN;
+    assert(handle_touch(app, &e));
+    e.action = AMOTION_EVENT_ACTION_MOVE;
+    e.x[0] = 150;
+    e.x[1] = 350;
+    assert(handle_touch(app, &e));
+    struct voice_view *v = &a->view;
+    assert(v->zoom == 2.0f && fabsf(v->real - 0.055f) < 1e-6f &&
+           fabsf(v->imaginary - 0.11f) < 1e-6f);
+    /* Lift pointer zero and drag the remaining one to the left and down. */
+    e.action = AMOTION_EVENT_ACTION_POINTER_UP;
+    assert(handle_touch(app, &e));
+    e.action = AMOTION_EVENT_ACTION_MOVE;
+    e.count = 1U;
+    e.x[0] = 290;
+    e.y[0] = 380;
+    assert(handle_touch(app, &e));
+    assert(fabsf(v->real - 0.121f) < 1e-6f && fabsf(v->imaginary - 0.198f) < 1e-6f);
+    e.action = AMOTION_EVENT_ACTION_CANCEL;
+    assert(handle_touch(app, &e) && !v->contacts && !v->waiting);
+    e.time = 500000000;
+    for (unsigned int k = 0U; k < 2U; ++k) {
+        e.action = AMOTION_EVENT_ACTION_DOWN;
+        assert(handle_touch(app, &e));
+        e.time += 60000000;
+        e.action = AMOTION_EVENT_ACTION_UP;
+        assert(handle_touch(app, &e));
+        e.time += 80000000;
+    }
+    assert(v->zoom == 1 && v->real == 0 && v->imaginary == 0);
+    v->contacts = 2U;
+    v->span = 2.0f;
+    voice_move(v, 0.0f, 0.0f, 400.0f);
+    assert(v->zoom == 32.0f && fabsf(v->real) < 0.44f && fabsf(v->imaginary) < 0.88f);
+    v->span = 400.0f;
+    voice_move(v, 100.0f, 200.0f, 2.0f);
+    assert(v->zoom == 1 && v->real == 0 && v->imaginary == 0);
+    voice_cancel(v);
+    puts("PASS off-center pinch, pointer handoff, pan, cancel, double-tap reset and bounds");
+}
+
 static void check_response(void)
 {
     ANativeActivity activity = {0};
     ALooper looper = {0};
     struct android_app app = {.activity = &activity, .looper = &looper,
         .window = (ANativeWindow *)&activity};
-    struct application a = {.app = &app, .window_ready = true,
+    struct application a = {.app = &app, .view = {.zoom = 1.0f}, .window_ready = true,
         .focused = true, .resumed = true};
 #ifndef FOURIER_TEST_GPU
     a.validation_passed = true;
@@ -296,6 +356,7 @@ static void check_response(void)
     assert(ready_fd >= 0);
     permitted = true;
     frames = 0U;
+    check_view(&a);
     start_if_ready(&a);
     assert(a.input);
 

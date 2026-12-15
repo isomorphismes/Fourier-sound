@@ -32,8 +32,11 @@ struct gpu_voice_pipeline {
     GLint stage_scale;
     GLint render_terms;
     GLint render_radius;
+    GLint render_center;
     GLint render_size;
     GLint render_peak_width;
+    float radius_x, radius_y;
+    float center_real, center_imaginary;
     size_t sample_count;
     size_t term_count;
     unsigned int fft_bits;
@@ -118,6 +121,7 @@ static const char *fragment_source =
     "};\n"
     "uniform uint uTermCount;\n"
     "uniform vec2 uRadius;\n"
+    "uniform vec2 uCenter;\n"
     "uniform vec2 uSize;\n"
     "uniform int uPeakWidth;\n"
     "in vec2 vUv;\n"
@@ -198,7 +202,7 @@ static const char *fragment_source =
     "    vec2 unit = (gl_FragCoord.xy - vec2(0.5)) / (uSize - vec2(1.0));\n"
     "    vec2 z = vec2(mix(-uRadius.x, uRadius.x, unit.x),\n"
     "                  mix(-uRadius.y, uRadius.y, unit.y));\n"
-    "    fragmentColor = vec4(wegertColor(polynomial(z)), 1.0);\n"
+    "    fragmentColor = vec4(wegertColor(polynomial(z + uCenter)), 1.0);\n"
     "}\n";
 
 static bool power_of_two(size_t value)
@@ -308,6 +312,8 @@ static bool locate_uniforms(struct gpu_voice_pipeline *pipeline)
         glGetUniformLocation(pipeline->render_program, "uTermCount");
     pipeline->render_radius =
         glGetUniformLocation(pipeline->render_program, "uRadius");
+    pipeline->render_center =
+        glGetUniformLocation(pipeline->render_program, "uCenter");
     pipeline->render_size =
         glGetUniformLocation(pipeline->render_program, "uSize");
     pipeline->render_peak_width =
@@ -318,7 +324,8 @@ static bool locate_uniforms(struct gpu_voice_pipeline *pipeline)
            pipeline->stage_length >= 0 &&
            pipeline->stage_scale >= 0 &&
            pipeline->render_terms >= 0 &&
-           pipeline->render_radius >= 0 && pipeline->render_size >= 0 &&
+           pipeline->render_radius >= 0 && pipeline->render_center >= 0 &&
+           pipeline->render_size >= 0 &&
            pipeline->render_peak_width >= 0;
 }
 
@@ -484,6 +491,7 @@ struct gpu_voice_pipeline *gpu_voice_pipeline_create(
     pipeline->sample_count = sample_count;
     pipeline->term_count = term_count;
     pipeline->fft_bits = bit_count(sample_count);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f);
 
     if (!initialize_egl(
             pipeline, window, requested_width, requested_height) ||
@@ -582,6 +590,16 @@ static enum gpu_voice_result run_fft(
     return gl_ok("fft") ? GPU_VOICE_OK : GPU_VOICE_GL_ERROR;
 }
 
+void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
+    float zoom, float center_real, float center_imaginary)
+{
+    if (!pipeline || !(zoom >= 1.0f && zoom <= 32.0f)) return;
+    pipeline->radius_x ← 0.44f ÷ zoom;
+    pipeline->radius_y ← 0.88f ÷ zoom;
+    pipeline->center_real ← center_real;
+    pipeline->center_imaginary ← center_imaginary;
+}
+
 static enum gpu_voice_result render(
     struct gpu_voice_pipeline *pipeline,
     const float *samples,
@@ -598,7 +616,8 @@ static enum gpu_voice_result render(
     glBindBufferBase(
         GL_SHADER_STORAGE_BUFFER, 0U, pipeline->spectrum[0]);
     glUniform1ui(pipeline->render_terms, (GLuint)pipeline->term_count);
-    glUniform2f(pipeline->render_radius, 0.44f, 0.88f);
+    glUniform2f(pipeline->render_radius, pipeline->radius_x, pipeline->radius_y);
+    glUniform2f(pipeline->render_center, pipeline->center_real, pipeline->center_imaginary);
     glUniform2f(pipeline->render_size, (float)pipeline->width, (float)pipeline->height);
     glUniform1i(pipeline->render_peak_width, peak_width);
     glViewport(0, 0, pipeline->width, pipeline->height);

@@ -2,7 +2,7 @@ name: GPU Fourier reference driver
 on:
   pull_request:
   push:
-    branches: ['gpu/fft-wegert-resident', 'audio/live-voice-response']
+    branches: ['gpu/fft-wegert-resident', 'audio/live-voice-response', 'audio/voice-zoom']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,6 +14,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Use the Ubuntu archive for build dependencies on this runner
+        run: |
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee /etc/apt/apt.conf.d/99ubuntu-only
       - uses: isomorphisms/ai-ci/ick-host@903b2cb27ea572c9c6cb2ffa9f39e0fbf06ec9f8
         id: ick
       - name: Install host GLES driver headers
