@@ -1,7 +1,7 @@
 name: Voice microphone to screen
 on:
   push:
-    branches: ['verify/voice-input']
+    branches: ['verify/voice-zoom']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,18 +16,24 @@ jobs:
     timeout-minutes: 15
     env:
       VOICE_VARIANT: ${{ matrix.variant }}
-      VOICE_SOURCE: c7fbdf6fc297e8e71902349194ff74d751c31037
-      VOICE_VERSION: '9'
+      VOICE_SOURCE: 2b7fe71d8f2e4862a1e2b83e465cfa2760ecb600
+      VOICE_VERSION: '10'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          run-id: 49562613139
+          run-id: 49577295875
           name: fourier-audio-x86_64-${{ env.VOICE_SOURCE }}
           github-token: ${{ github.token }}
           path: candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 49562613139
+          name: fourier-audio-x86_64-c7fbdf6fc297e8e71902349194ff74d751c31037
+          github-token: ${{ github.token }}
+          path: previous
       - name: Install host-only microphone test dependencies from Ubuntu
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update

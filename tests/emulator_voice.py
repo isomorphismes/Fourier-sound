@@ -1,5 +1,6 @@
 """Host-only Android EmulatorController test. The app receives ordinary AAudio PCM."""
 import hashlib
+import heapq
 import math
 import os
 from pathlib import Path
@@ -62,6 +63,90 @@ def photograph(name):
     return heights, gold
 
 
+def touch(*contacts):
+    # EmulatorController.sendTouch accepts a TouchEvent with repeated
+    # length-delimited Touch messages. Fields 1..4 are x, y, ID, pressure.
+    def varint(n):
+        result = bytearray()
+        while n >= 128:
+            result.append(128 | (n & 127))
+            n >>= 7
+        return bytes(result) + bytes([n])
+
+    event = bytearray()
+    for x, y, finger, pressure in contacts:
+        record = b"\x08" + varint(x) + b"\x10" + varint(y)
+        record += b"\x18" + varint(finger) + b"\x20" + varint(pressure)
+        event += b"\x0a" + varint(len(record)) + record
+    return bytes(event)
+
+
+def field_origin(frame):
+    # At bin 4, periodic Hann gives a polynomial proportional to z³(1-z)².
+    # The only phase singularity inside the plot is at z=0. Locate its
+    # high-contrast neighborhood without relying on the tone's phase.
+    pixels = frame.convert("RGB").resize((96, 192)).load()
+    def contrast(x, y):
+        return (math.dist(pixels[x-1, y], pixels[x+1, y]) +
+                math.dist(pixels[x, y-1], pixels[x, y+1]))
+    strongest = heapq.nlargest(24, ((contrast(x, y), (x+.5)/96, (y+.5)/192)
+                                    for y in range(20, 162) for x in range(6, 90)))
+    assert strongest[-1][0] > 70, strongest
+    return tuple(sum(point[i] for point in strongest)/len(strongest) for i in (1, 2))
+
+
+def check_gestures(channel, variant, original_meter):
+    with Image.open(OUT / (variant+"-low.png")) as frame:
+        w, h = frame.size
+        assert math.dist(field_origin(frame), (.5, .5)) < .04
+    send = channel.unary_unary("/android.emulation.control.EmulatorController/sendTouch")
+
+    def contact(*points):
+        send(touch(*points), timeout=3)
+        time.sleep(.045)
+
+    def check(label, expected, zoom):
+        time.sleep(.65)
+        name = variant+"-"+label
+        bins, gold = photograph(name)
+        with Image.open(OUT / (name+".png")) as frame:
+            position = field_origin(frame)
+        print(label, "observed origin", position, "expected", expected, flush=True)
+        assert math.dist(position, expected) < .055, (position, expected)
+        observed = re.findall(r"VOICE_VIEW zoom=([0-9.]+)", log())
+        assert observed and abs(float(observed[-1])-zoom) <= .04, observed
+        assert bins.index(max(bins)) == 3 and max(bins) >= 20
+        assert abs(gold-original_meter[1]) <= 5 and gold >= 100
+
+    # Spread symmetrically about a point above and to the right of center.
+    # That point stays fixed, so the image's origin moves down and left.
+    x, y, span = round(w*.625), round(h*.375), round(w*.125)
+    def pinch(start, finish):
+        contact((x-start, y, 1, 512))
+        for i in range(9):
+            radius = start + round(i*(finish-start)/8)
+            contact((x-radius, y, 1, 512), (x+radius, y, 2, 512))
+        contact((x-finish, y, 1, 512), (x+finish, y, 2, 0))
+        contact((x-finish, y, 1, 0))
+    pinch(span, 2*span)
+    check("pinch", (.375, .625), 2)
+    pinch(2*span, span)
+    check("out", (.5, .5), 1)
+    pinch(span, 2*span)
+
+    for i in range(9):
+        x, y = round(w*(.55-.15*i/8)), round(h*(.45+.10*i/8))
+        contact((x, y, 1, 512))
+    contact((x, y, 1, 0))
+    check("pan", (.225, .725), 2)
+
+    for _ in range(2):
+        contact((w//2, h//2, 1, 512))
+        contact((w//2, h//2, 1, 0))
+    check("reset", (.5, .5), 1)
+    print("EMULATOR_TESTED", variant, "off-center pinch, pan, double-tap reset and fixed meter")
+
+
 def trial(variant):
     stem = Path("candidate") / f"fourier-voice-{variant}-x86_64-v{VERSION}"
     apk = stem.with_suffix(".apk")
@@ -74,9 +159,15 @@ def trial(variant):
                                     "verify", "--print-certs", str(apk)], text=True)
     assert "de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9" in cert
     print("APK", variant, SOURCE, digest, flush=True)
+    old = Path("previous") / f"fourier-voice-{variant}-x86_64-v9.apk"
+    v9 = {"gpu": "9c1ab0306f41f54b4d0f879210d639da7f4da95ee00874b27ee2c745d9c4c94e",
+          "cpu": "1af17a694bc3f5cdfbe4461ad0ea07fafc5cdd521cb35289046ee4027cce67c5"}
+    assert hashlib.sha256(old.read_bytes()).hexdigest() == v9[variant]
+    assert "Success" in adb("install", str(old))
     assert "Success" in adb("install", "-r", str(apk))
     installed = adb("shell", "pm", "path", PACKAGE).removeprefix("package:")
     assert adb("shell", "sha256sum", installed).split()[0] == digest
+    print("EMULATOR_TESTED", variant, "in-place update v9 to v10", flush=True)
     adb("logcat", "-c")
     activity = PACKAGE + "/android.app.NativeActivity"
     # This is an isolated, clean emulator. The first launch lacks the grant.
@@ -112,7 +203,7 @@ def trial(variant):
     with grpc.insecure_channel("127.0.0.1:8554") as channel:
         grpc.channel_ready_future(channel).result(timeout=10)
         microphone = channel.stream_unary("/android.emulation.control.EmulatorController/injectAudio")
-        injection = microphone.future(blocks(), timeout=50)
+        injection = microphone.future(blocks(), timeout=80)
         images, levels, peaks = [], [], []
         for label, tone in (("quiet", 0), ("low", 4), ("high", 12), ("rest", 0)):
             time.sleep(1)
@@ -131,13 +222,15 @@ def trial(variant):
             levels.append(max(rms, default=-1))
             print(label, "frames", records.count("VOICE_FRAME"), "maximum RMS", levels[-1],
                   "strongest bins", peaks[-1], flush=True)
+            if label == "low":
+                check_gestures(channel, variant, shots[1])
         tone = None
         injection.result(timeout=8)
     assert 0 <= levels[0] < 0.01 and 0 <= levels[3] < 0.01, levels
     assert min(levels[1:3]) > 0.05, levels
     if variant == "cpu":
         assert 4 in peaks[1] and 12 in peaks[2], peaks
-    assert VERSION == 9
+    assert VERSION == 10
     for shots, expected in zip(images, (0, 4, 12, 0)):
         if expected:
             matches = sum(max(image) >= 20 and image.count(max(image)) == 1 and
