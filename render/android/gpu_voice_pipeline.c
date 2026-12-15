@@ -33,6 +33,7 @@ struct gpu_voice_pipeline {
     GLint render_terms;
     GLint render_radius;
     GLint render_size;
+    GLint render_peak_width;
     size_t sample_count;
     size_t term_count;
     unsigned int fft_bits;
@@ -118,6 +119,7 @@ static const char *fragment_source =
     "uniform uint uTermCount;\n"
     "uniform vec2 uRadius;\n"
     "uniform vec2 uSize;\n"
+    "uniform int uPeakWidth;\n"
     "in vec2 vUv;\n"
     "layout(location = 0) out vec4 fragmentColor;\n"
     "const float TAU = 6.28318530717958647692;\n"
@@ -171,7 +173,28 @@ static const char *fragment_source =
     "        + 3.0 * fract(hueDegrees / 100.0);\n"
     "    return hclToSrgb(hueDegrees, 45.0, lightness);\n"
     "}\n"
+    /* A bin-centred cosine of amplitude A contributes A/4 to its positive
+     * bin after periodic Hann and normalized FFT. Each doubling adds a row. */
+    "vec3 liveMeter(int x, int y) {\n"
+    "    int column = x - 2;\n"
+    "    if (column >= 0 && column < 92) {\n"
+    "        if (y == 5 || y == 6)\n"
+    "            return column < uPeakWidth ? vec3(232,203,139) : vec3(69);\n"
+    "        if (y >= 8 && y <= 19 && column % 4 < 3) {\n"
+    "            int bin = 1 + column / 4;\n"
+    "            float level = max(4.0 * length(coefficients[bin]), 1.0 / 4096.0);\n"
+    "            float height = clamp(floor(12.5 + log2(level)), 0.0, 12.0);\n"
+    "            if (float(y - 8) < height) return vec3(168,213,186);\n"
+    "        }\n"
+    "    }\n"
+    "    return vec3(33);\n"
+    "}\n"
     "void main() {\n"
+    "    ivec2 p = ivec2(floor(gl_FragCoord.xy));\n"
+    "    if (uPeakWidth >= 0 && p.x >= 1 && p.x <= 94 && p.y >= 4 && p.y <= 21) {\n"
+    "        fragmentColor = vec4(liveMeter(p.x, p.y) / 255.0, 1.0);\n"
+    "        return;\n"
+    "    }\n"
     "    vec2 unit = (gl_FragCoord.xy - vec2(0.5)) / (uSize - vec2(1.0));\n"
     "    vec2 z = vec2(mix(-uRadius.x, uRadius.x, unit.x),\n"
     "                  mix(-uRadius.y, uRadius.y, unit.y));\n"
@@ -287,13 +310,16 @@ static bool locate_uniforms(struct gpu_voice_pipeline *pipeline)
         glGetUniformLocation(pipeline->render_program, "uRadius");
     pipeline->render_size =
         glGetUniformLocation(pipeline->render_program, "uSize");
+    pipeline->render_peak_width =
+        glGetUniformLocation(pipeline->render_program, "uPeakWidth");
 
     return pipeline->init_count >= 0 &&
            pipeline->init_bits >= 0 &&
            pipeline->stage_length >= 0 &&
            pipeline->stage_scale >= 0 &&
            pipeline->render_terms >= 0 &&
-           pipeline->render_radius >= 0 && pipeline->render_size >= 0;
+           pipeline->render_radius >= 0 && pipeline->render_size >= 0 &&
+           pipeline->render_peak_width >= 0;
 }
 
 static bool initialize_egl(struct gpu_voice_pipeline *pipeline,
@@ -556,10 +582,11 @@ static enum gpu_voice_result run_fft(
     return gl_ok("fft") ? GPU_VOICE_OK : GPU_VOICE_GL_ERROR;
 }
 
-enum gpu_voice_result gpu_voice_pipeline_render(
+static enum gpu_voice_result render(
     struct gpu_voice_pipeline *pipeline,
     const float *samples,
-    size_t sample_count)
+    size_t sample_count,
+    GLint peak_width)
 {
     if (!pipeline || !samples || sample_count != pipeline->sample_count)
         return GPU_VOICE_INVALID;
@@ -573,6 +600,7 @@ enum gpu_voice_result gpu_voice_pipeline_render(
     glUniform1ui(pipeline->render_terms, (GLuint)pipeline->term_count);
     glUniform2f(pipeline->render_radius, 0.44f, 0.88f);
     glUniform2f(pipeline->render_size, (float)pipeline->width, (float)pipeline->height);
+    glUniform1i(pipeline->render_peak_width, peak_width);
     glViewport(0, 0, pipeline->width, pipeline->height);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
@@ -581,6 +609,27 @@ enum gpu_voice_result gpu_voice_pipeline_render(
     if (eglSwapBuffers(pipeline->display, pipeline->surface) != EGL_TRUE)
         return GPU_VOICE_SWAP_ERROR;
     return GPU_VOICE_OK;
+}
+
+enum gpu_voice_result gpu_voice_pipeline_render(
+    struct gpu_voice_pipeline *pipeline,
+    const float *samples,
+    size_t sample_count)
+{
+    return render(pipeline, samples, sample_count, -1);
+}
+
+enum gpu_voice_result gpu_voice_pipeline_render_live(
+    struct gpu_voice_pipeline *pipeline,
+    const float *samples,
+    size_t sample_count,
+    unsigned int peak_width)
+{
+    if (!pipeline || peak_width > 92U) return GPU_VOICE_INVALID;
+    if (pipeline->width != 96 || pipeline->height != 192 ||
+        pipeline->term_count != 24U)
+        return gpu_voice_pipeline_render(pipeline, samples, sample_count);
+    return render(pipeline, samples, sample_count, (GLint)peak_width);
 }
 
 #ifdef FOURIER_GPU_DIAGNOSTICS

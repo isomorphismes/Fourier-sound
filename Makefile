@@ -135,12 +135,17 @@ $(BUILD)/voice-startup-ick-test: $(VOICE_STARTUP_TEST_SOURCES) android/voice_mai
 	mkdir -p $(@D)
 	$(CC) -std=c17 $(CFLAGS) $(WARN) -DFOURIER_USE_ICK_POLYNOMIAL -DFOURIER_ICK_VERIFY -Itests/fake $(INCLUDES) $(VOICE_STARTUP_TEST_SOURCES) -lm -o $@
 
-test: $(BUILD)/voice-startup-test $(BUILD)/voice-startup-ick-test
+$(BUILD)/voice-startup-gpu-test: $(VOICE_STARTUP_TEST_SOURCES) android/gpu_voice_main.c $(HEADERS) tests/fake/android/log.h tests/fake/android_native_app_glue.h
+	mkdir -p $(@D)
+	$(CC) -std=c17 $(CFLAGS) $(WARN) -DFOURIER_TEST_GPU -Itests/fake $(INCLUDES) $(VOICE_STARTUP_TEST_SOURCES) -lm -o $@
+
+test: $(BUILD)/voice-startup-test $(BUILD)/voice-startup-ick-test $(BUILD)/voice-startup-gpu-test
 
 test: $(BUILD)/complex-plot-test $(BUILD)/pcm-test $(BUILD)/backend-test $(BUILD)/output-backend-test $(BUILD)/speaker-input-test $(BUILD)/render-test $(BUILD)/fft-test $(BUILD)/framing-test $(BUILD)/voice-signal-test $(BUILD)/ick-polynomial-leaf-test $(BUILD)/rgb24-rgba8888-test $(BUILD)/native-window-output-test
 	$(BUILD)/complex-plot-test
 	$(BUILD)/voice-startup-test
 	$(BUILD)/voice-startup-ick-test
+	$(BUILD)/voice-startup-gpu-test
 	$(BUILD)/pcm-test
 	$(BUILD)/sparse-series-test
 	$(BUILD)/backend-test
@@ -363,11 +368,11 @@ $(BUILD)/measured/$(1)/gpu/libfourier_voice.so: $(BUILD)/android/$(1)/voice-gpu/
 	cp $$< $$@
 	$(TOOLCHAIN)/llvm-strip --strip-unneeded $$@
 
-$(BUILD)/fourier-voice-cpu-$(1)-v7.apk: $(BUILD)/measured/$(1)/cpu/libfourier_voice.so android/VoiceManifest.xml $(CHARCOAL_RESOURCES)
-	$(call package_native,org.isomorphismes.fouriersound.voice,7,0.7.0,android/VoiceManifest.xml,$(BUILD)/measured/$(1)/cpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-cpu-$(1)-v7.apk)
+$(BUILD)/fourier-voice-cpu-$(1)-v9.apk: $(BUILD)/measured/$(1)/cpu/libfourier_voice.so android/VoiceManifest.xml $(CHARCOAL_RESOURCES)
+	$(call package_native,org.isomorphismes.fouriersound.voice,9,0.9.0,android/VoiceManifest.xml,$(BUILD)/measured/$(1)/cpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-cpu-$(1)-v9.apk)
 
-$(BUILD)/fourier-voice-gpu-$(1)-v7.apk: $(BUILD)/measured/$(1)/gpu/libfourier_voice.so android/GpuVoiceManifest.xml $(CHARCOAL_RESOURCES)
-	$(call package_native,org.isomorphismes.fouriersound.voice,7,0.7.0-gpu,android/GpuVoiceManifest.xml,$(BUILD)/measured/$(1)/gpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-gpu-$(1)-v7.apk)
+$(BUILD)/fourier-voice-gpu-$(1)-v9.apk: $(BUILD)/measured/$(1)/gpu/libfourier_voice.so android/GpuVoiceManifest.xml $(CHARCOAL_RESOURCES)
+	$(call package_native,org.isomorphismes.fouriersound.voice,9,0.9.0-gpu,android/GpuVoiceManifest.xml,$(BUILD)/measured/$(1)/gpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-gpu-$(1)-v9.apk)
 
 $(BUILD)/freestanding/$(1)/polynomial.s: fourier/ick_polynomial_leaf.c
 	mkdir -p $$(@D)
@@ -380,7 +385,7 @@ $(BUILD)/freestanding/$(1)/polynomial.o: $(BUILD)/freestanding/$(1)/polynomial.s
 	$(TOOLCHAIN)/llvm-readelf -r $$@ > $$@.relocations
 
 .PHONY: measured-$(1)
-measured-$(1): $(BUILD)/fourier-voice-cpu-$(1)-v7.apk $(BUILD)/fourier-voice-gpu-$(1)-v7.apk $(BUILD)/freestanding/$(1)/polynomial.o
+measured-$(1): $(BUILD)/fourier-voice-cpu-$(1)-v9.apk $(BUILD)/fourier-voice-gpu-$(1)-v9.apk $(BUILD)/freestanding/$(1)/polynomial.o
 	$(TOOLCHAIN)/llvm-readelf -d $(BUILD)/measured/$(1)/cpu/libfourier_voice.so > $(BUILD)/measured/$(1)/cpu/dynamic.txt
 	$(TOOLCHAIN)/llvm-readelf -d $(BUILD)/measured/$(1)/gpu/libfourier_voice.so > $(BUILD)/measured/$(1)/gpu/dynamic.txt
 	$(TOOLCHAIN)/llvm-nm -D --undefined-only $(BUILD)/measured/$(1)/cpu/libfourier_voice.so > $(BUILD)/measured/$(1)/cpu/undefined.txt
@@ -388,7 +393,7 @@ measured-$(1): $(BUILD)/fourier-voice-cpu-$(1)-v7.apk $(BUILD)/fourier-voice-gpu
 	! grep -E 'glMapBufferRange|glReadPixels|fourier_fft_real_radix2' $(BUILD)/measured/$(1)/gpu/undefined.txt
 	grep -F 'glDispatchCompute' $(BUILD)/measured/$(1)/gpu/undefined.txt
 	printf 'artifact\tbytes\n' > $(BUILD)/measured/$(1)/sizes.tsv
-	stat --printf='%n\t%s\n' $(BUILD)/android/$(1)/voice-staging/lib/$(1)/libfourier_voice.so $(BUILD)/android/$(1)/voice-gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so $(BUILD)/measured/$(1)/gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so.debug $(BUILD)/measured/$(1)/gpu/libfourier_voice.so.debug $(BUILD)/fourier-voice-cpu-$(1)-v7.apk $(BUILD)/fourier-voice-gpu-$(1)-v7.apk >> $(BUILD)/measured/$(1)/sizes.tsv
+	stat --printf='%n\t%s\n' $(BUILD)/android/$(1)/voice-staging/lib/$(1)/libfourier_voice.so $(BUILD)/android/$(1)/voice-gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so $(BUILD)/measured/$(1)/gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so.debug $(BUILD)/measured/$(1)/gpu/libfourier_voice.so.debug $(BUILD)/fourier-voice-cpu-$(1)-v9.apk $(BUILD)/fourier-voice-gpu-$(1)-v9.apk >> $(BUILD)/measured/$(1)/sizes.tsv
 endef
 
 $(eval $(call measured_abi,armeabi-v7a,armv7a-linux-androideabi26-clang,$(ARMV7_TARGET_FLAGS),$(ICK_ARMV7)))

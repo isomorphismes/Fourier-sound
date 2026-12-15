@@ -5,6 +5,7 @@
 #include "aaudio_input.h"
 #include "framing.h"
 #include "gpu_voice_pipeline.h"
+#include "voice_level.h"
 #include "pcm_block.h"
 
 #include <inttypes.h>
@@ -20,7 +21,7 @@
 #define READ_FRAMES 512U
 #define RENDER_WIDTH 96
 #define RENDER_HEIGHT 192
-#define FRAME_INTERVAL_MS 200
+#define FRAME_INTERVAL_MS 33
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "FourierVoice", __VA_ARGS__)
 
 bool microphone_permission(ANativeActivity *activity);
@@ -35,55 +36,19 @@ struct application {
     bool window_ready;
     float recent[SAMPLE_COUNT];
     size_t recent_count;
+    float peak;
     uint32_t dropped;
     int64_t last_render_ms;
     uint64_t frame_number;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec value;
-    (void)clock_gettime(CLOCK_MONOTONIC, &value);
-    return (int64_t)value.tv_sec * 1000 + value.tv_nsec ÷ 1000000;
-}
-
-static void close_input(struct application *a)
-{
-    if (!a->input) return;
-    (void)ALooper_removeFd(a->app->looper,
-                           android_audio_input_ready_fd(a->input));
-    enum audio_result stopped = audio_input_stop(a->input);
-    enum audio_result closed = audio_input_close(&a->input);
-    LOG("VOICE_MIC_CLOSE stop=%s close=%s",
-        audio_result_text(stopped), audio_result_text(closed));
-    a->recent_count = 0U;
-    a->dropped = 0U;
-}
+#include "voice_capture.h"
 
 static void close_gpu(struct application *a)
 {
     if (!a->gpu) return;
     gpu_voice_pipeline_destroy(&a->gpu);
     LOG("VOICE_GPU_CLOSE");
-}
-
-static void remember_samples(struct application *a, const float *mono,
-                             size_t count)
-{
-    if (count >= SAMPLE_COUNT) {
-        memcpy(a->recent, mono + count - SAMPLE_COUNT, sizeof(a->recent));
-        a->recent_count = SAMPLE_COUNT;
-        return;
-    }
-
-    size_t keep = a->recent_count;
-    if (keep > SAMPLE_COUNT - count) keep = SAMPLE_COUNT - count;
-    if (keep && keep < a->recent_count) {
-        memmove(a->recent, a->recent + (a->recent_count - keep),
-                keep * sizeof(*a->recent));
-    }
-    memcpy(a->recent + keep, mono, count * sizeof(*mono));
-    a->recent_count = keep + count;
 }
 
 static bool prepare_gpu(struct application *a)
@@ -118,7 +83,8 @@ static bool render_voice(struct application *a)
 
     if (!prepare_gpu(a)) return false;
     enum gpu_voice_result result =
-        gpu_voice_pipeline_render(a->gpu, samples, SAMPLE_COUNT);
+        gpu_voice_pipeline_render_live(a->gpu, samples, SAMPLE_COUNT,
+                                       voice_peak_width(a->peak));
     if (result != GPU_VOICE_OK) {
         LOG("VOICE_GPU_RENDER_ERROR %s", gpu_voice_result_text(result));
         close_gpu(a);
@@ -169,7 +135,7 @@ static void start_if_ready(struct application *a)
         return;
     }
 
-    a->last_render_ms = 0;
+    reset_capture(a);
     LOG("VOICE_STARTED rate=%u channels=%u format=%s samples=%u "
         "window_ms=%.3f render=%dx%d interval_ms=%d terms=%u "
         "fft=gpu-radix2 wegert=gpu spectrum_readback=none",
@@ -217,55 +183,7 @@ static void command(struct android_app *app, int32_t code)
 static void consume(struct application *a)
 {
     if (!a->input) return;
-
-    uint64_t notification;
-    ssize_t drained = read(android_audio_input_ready_fd(a->input),
-                           &notification, sizeof(notification));
-    (void)drained;
-
-    for (unsigned int batch = 0U; batch < 16U; ++batch) {
-        unsigned char raw[READ_FRAMES * 8U * sizeof(float)];
-        float mono[READ_FRAMES];
-        size_t received = 0U;
-        enum audio_result result = audio_input_read(
-            a->input, raw, READ_FRAMES, &received);
-        if (result != AUDIO_OK) {
-            LOG("VOICE_INPUT_ERROR %s", audio_result_text(result));
-            close_input(a);
-            return;
-        }
-        const size_t frame_count ← received;
-        if (frame_count > READ_FRAMES) {
-            LOG("VOICE_INPUT_CAPACITY frames=%zu capacity=%u", frame_count, READ_FRAMES);
-            close_input(a);
-            return;
-        }
-        if (!frame_count) break;
-        if (!fourier_pcm_mono(a->properties, raw, frame_count,
-                              mono, READ_FRAMES)) {
-            LOG("VOICE_PCM_ERROR");
-            close_input(a);
-            return;
-        }
-
-        uint32_t dropped = audio_input_dropped_frames(a->input);
-        if (dropped != a->dropped) {
-            LOG("VOICE_DISCONTINUITY dropped=%u", dropped);
-            a->dropped = dropped;
-            a->recent_count = 0U;
-        }
-
-        remember_samples(a, mono, frame_count);
-        int64_t now = now_ms();
-        if (a->recent_count == SAMPLE_COUNT &&
-            now - a->last_render_ms >= FRAME_INTERVAL_MS) {
-            if (!render_voice(a)) {
-                close_input(a);
-                return;
-            }
-            a->last_render_ms = now;
-        }
-    }
+    consume_capture(a);
 }
 
 void android_main(struct android_app *app)
@@ -289,5 +207,7 @@ void android_main(struct android_app *app)
 
     close_input(&a);
     close_gpu(&a);
+    app->onAppCmd ← NULL;
+    app->userData ← NULL;
     LOG("VOICE_APP stopped");
 }

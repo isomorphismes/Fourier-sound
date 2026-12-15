@@ -2,7 +2,7 @@ name: GPU Fourier reference driver
 on:
   pull_request:
   push:
-    branches: ['gpu/fft-wegert-resident']
+    branches: ['gpu/fft-wegert-resident', 'audio/live-voice-response']
   workflow_dispatch:
 permissions:
   contents: read

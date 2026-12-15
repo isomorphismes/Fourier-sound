@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <GLES3/gl31.h>
 #include "gpu_voice_pipeline.h"
 #include "dft.h"
@@ -111,6 +112,52 @@ static void check(struct gpu_voice_pipeline *pipeline, unsigned int fixture,
     if (fixture == 0U || fixture == 2U || fixture >= 5U) assert(compared > 100U);
 }
 
+/* For these exact tones a periodic Hann puts half the centre coefficient
+ * in either neighbour. Predict those heights without using the GPU FFT. */
+static void check_live(struct gpu_voice_pipeline *pipeline, unsigned int bin,
+                       double amplitude, unsigned int rows, unsigned int peak_width)
+{
+    const double tau = 6.283185307179586476925286766559;
+    float samples[COUNT];
+    for (size_t n = 0U; n < COUNT; ++n)
+        samples[n] = (float)(amplitude * cos(tau * bin * (double)n ÷ (double)COUNT));
+    assert(fourier_frame_remove_mean(samples, COUNT));
+    assert(fourier_frame_apply_hann_periodic(samples, COUNT));
+
+    unsigned char plain[192][96][4], live[192][96][4];
+    assert(gpu_voice_pipeline_render(pipeline, samples, COUNT) == GPU_VOICE_OK);
+    glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, plain);
+    assert(glGetError() == GL_NO_ERROR);
+    assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, peak_width) == GPU_VOICE_OK);
+    glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, live);
+    assert(glGetError() == GL_NO_ERROR);
+
+    const unsigned char charcoal[] = {33, 33, 33, 255};
+    const unsigned char track[] = {69, 69, 69, 255};
+    const unsigned char peak[] = {232, 203, 139, 255};
+    const unsigned char bar[] = {168, 213, 186, 255};
+    for (unsigned int y = 0U; y < 192U; ++y) {
+        for (unsigned int x = 0U; x < 96U; ++x) {
+            const unsigned char *expected = plain[y][x];
+            if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) {
+                expected = charcoal;
+                if (x >= 2U && x <= 93U && (y == 5U || y == 6U))
+                    expected = x < 2U + peak_width ? peak : track;
+                for (unsigned int k = 1U; k <= 23U; ++k) {
+                    unsigned int left = 2U + 4U * (k - 1U);
+                    unsigned int height = k == bin ? rows : 0U;
+                    if (rows && (k + 1U == bin || k == bin + 1U)) height = rows - 1U;
+                    if (x >= left && x < left + 3U && y >= 8U && y < 8U + height)
+                        expected = bar;
+                }
+            }
+            assert(memcmp(live[y][x], expected, 4U) == 0);
+        }
+    }
+    printf("HOST_TESTED live bin=%u amplitude=%.6g peak_width=%u field_and_meter_pixels=18432\n",
+           bin, amplitude, peak_width);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 1 || argc == 2);
@@ -131,6 +178,19 @@ int main(int argc, char **argv)
         assert(fclose(file) == 0);
         check(pipeline, 8U, samples);
     }
+    gpu_voice_pipeline_destroy(&pipeline);
+    assert(!pipeline);
+    pipeline = gpu_voice_pipeline_create(NULL, COUNT, 24U, 96, 192);
+    assert(pipeline);
+    const float silent[COUNT] = {0};
+    assert(gpu_voice_pipeline_render_live(pipeline, silent, COUNT, 93U) == GPU_VOICE_INVALID);
+    check_live(pipeline, 0U, 0.0, 0U, 0U);
+    check_live(pipeline, 2U, 0.03125, 7U, 19U);
+    check_live(pipeline, 2U, 0.25, 10U, 65U);
+    check_live(pipeline, 16U, 0.25, 10U, 65U);
+    check_live(pipeline, 23U, 1.0, 12U, 92U);
+    check_live(pipeline, 32U, 1.0, 12U, 92U); /* Above the 23 displayed bins. */
+    check_live(pipeline, 0U, 0.0, 0U, 0U);
     gpu_voice_pipeline_destroy(&pipeline);
     assert(!pipeline);
     puts("PASS host driver FFT/SSBO/polynomial/Wegert comparison; physical PowerVR/Mali execution NOT_RUN");

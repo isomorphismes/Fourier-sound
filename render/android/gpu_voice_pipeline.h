@@ -33,6 +33,15 @@ enum gpu_voice_result gpu_voice_pipeline_render(
     const float *samples,
     size_t sample_count);
 
+/* On the 96x192, 24-term voice surface add the broadband peak (0..92
+ * pixels) and magnitudes of bins 1..23 from the resident spectrum.
+ * Other surface sizes and term counts retain the plain field. */
+enum gpu_voice_result gpu_voice_pipeline_render_live(
+    struct gpu_voice_pipeline *pipeline,
+    const float *samples,
+    size_t sample_count,
+    unsigned int peak_width);
+
 const char *gpu_voice_result_text(enum gpu_voice_result result);
 
 #endif

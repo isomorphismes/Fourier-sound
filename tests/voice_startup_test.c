@@ -4,9 +4,13 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <math.h>
 #include <sys/eventfd.h>
 #include "fft.h"
 
+#ifdef FOURIER_TEST_GPU
+#include "../android/gpu_voice_main.c"
+#else
 static bool startup_fft(const float *, size_t, struct complex_value *, size_t);
 #ifdef FOURIER_USE_ICK_POLYNOMIAL
 void fourier_polynomial_cartesian_ick(const double *, unsigned int,
@@ -19,8 +23,11 @@ static void startup_polynomial(const double *, unsigned int,
 #include "../android/voice_main.c"
 #undef fourier_fft_real_radix2
 #undef fourier_polynomial_cartesian_ick
+#endif
 
-struct audio_input { unsigned int reads; };
+struct audio_input { size_t position, count; uint32_t drops; };
+static float queued[32768];
+static unsigned int peak_pixels, bin_rows[24];
 static struct audio_input fake_input;
 static struct android_app *current_app;
 static bool fail_coefficients, fail_polynomial, permitted;
@@ -29,12 +36,14 @@ static unsigned int coefficient_diagnostics, polynomial_diagnostics;
 static int ready_fd;
 static int32_t pending_command;
 
+#ifndef FOURIER_TEST_GPU
 static bool startup_fft(const float *samples, size_t count,
     struct complex_value *coefficients, size_t capacity)
 {
     if (fail_coefficients) return false;
     return fourier_fft_real_radix2(samples, count, coefficients, capacity);
 }
+#endif
 
 #ifdef FOURIER_USE_ICK_POLYNOMIAL
 static void startup_polynomial(const double *coefficients, unsigned int count,
@@ -79,7 +88,7 @@ enum audio_result audio_input_open(audio_input **out, struct audio_error *error)
 {
     assert(permitted && !*out);
     ++opens;
-    fake_input.reads = 0U;
+    fake_input = (struct audio_input){.count = SAMPLE_COUNT};
     *out = &fake_input;
     *error = (struct audio_error){AUDIO_OK, 0};
     return AUDIO_OK;
@@ -112,14 +121,16 @@ enum audio_result audio_input_read(audio_input *input, void *pcm,
     size_t capacity, size_t *received)
 {
     assert(input == &fake_input && capacity == READ_FRAMES);
-    *received = input->reads++ < 2U ? READ_FRAMES : 0U;
-    memset(pcm, 0, *received * sizeof(float));
+    size_t remaining = input->count - input->position;
+    *received = remaining < capacity ? remaining : capacity;
+    memcpy(pcm, queued + input->position, *received * sizeof(float));
+    input->position += *received;
     return AUDIO_OK;
 }
 uint32_t audio_input_dropped_frames(const audio_input *input)
 {
     assert(input == &fake_input);
-    return 0U;
+    return input->drops;
 }
 int android_audio_input_ready_fd(const audio_input *input)
 {
@@ -140,12 +151,62 @@ int ALooper_removeFd(ALooper *looper, int fd)
     assert(looper && fd == ready_fd);
     return 1;
 }
+#ifdef FOURIER_TEST_GPU
+/* Check what the application submits to the driver. gpu-reference-test
+ * separately exercises the actual shader and inspects every live pixel. */
+struct gpu_voice_pipeline { bool ready; };
+static struct gpu_voice_pipeline driver;
+struct gpu_voice_pipeline *gpu_voice_pipeline_create(ANativeWindow *window,
+    size_t count, size_t terms, int width, int height)
+{
+    assert(window && count == 1024U && terms == 24U && !driver.ready);
+    assert(width == 96 && height == 192 && FRAME_INTERVAL_MS == 33);
+    driver.ready = true;
+    return &driver;
+}
+void gpu_voice_pipeline_destroy(struct gpu_voice_pipeline **pipeline)
+{
+    assert(*pipeline == &driver && driver.ready);
+    driver.ready = false;
+    *pipeline = NULL;
+}
+enum gpu_voice_result gpu_voice_pipeline_render_live(
+    struct gpu_voice_pipeline *pipeline, const float *samples,
+    size_t count, unsigned int width)
+{
+    assert(pipeline == &driver && driver.ready && count == SAMPLE_COUNT);
+    peak_pixels = width;
+    struct complex_value bins[SAMPLE_COUNT];
+    assert(fourier_fft_real_radix2(samples, count, bins, SAMPLE_COUNT));
+    for (size_t k = 1U; k < 24U; ++k) {
+        double magnitude = hypot(bins[k].real, bins[k].imaginary);
+        bin_rows[k] = magnitude < 1e-5 ? 0U :
+            (unsigned int)fmax(0.0, 14.5 + log2(magnitude));
+    }
+    ++frames;
+    return GPU_VOICE_OK;
+}
+const char *gpu_voice_result_text(enum gpu_voice_result result)
+{
+    (void)result;
+    return "simulated";
+}
+#else
 enum native_window_output_result android_window_present_rgb24(
     ANativeWindow *window, const struct rgb24 *pixels, size_t width,
     size_t height, size_t count)
 {
     assert(window && pixels && width == RENDER_WIDTH);
     assert(height == RENDER_HEIGHT && count == RENDER_PIXELS);
+    peak_pixels = 0U;
+    for (size_t x = 2U; x <= 93U; ++x)
+        if (pixels[(height - 6U) * width + x].red == 232U) ++peak_pixels;
+    for (size_t k = 1U; k < 24U; ++k) {
+        bin_rows[k] = 0U;
+        for (size_t y = 8U; y <= 19U; ++y)
+            if (pixels[(height - 1U - y) * width + 2U + 4U * (k - 1U)].green == 213U)
+                ++bin_rows[k];
+    }
     ++frames;
     return NATIVE_WINDOW_OUTPUT_OK;
 }
@@ -154,6 +215,7 @@ const char *native_window_output_result_text(enum native_window_output_result re
     (void)result;
     return "simulated";
 }
+#endif
 
 static void lifecycle(struct android_app *app, struct android_poll_source *source)
 {
@@ -219,14 +281,87 @@ static void run_startup(bool coefficient_failure, bool polynomial_failure)
     }
 }
 
+static void check_response(void)
+{
+    ANativeActivity activity = {0};
+    ALooper looper = {0};
+    struct android_app app = {.activity = &activity, .looper = &looper,
+        .window = (ANativeWindow *)&activity};
+    struct application a = {.app = &app, .window_ready = true,
+        .focused = true, .resumed = true};
+#ifndef FOURIER_TEST_GPU
+    a.validation_passed = true;
+#endif
+    ready_fd = eventfd(0U, EFD_NONBLOCK);
+    assert(ready_fd >= 0);
+    permitted = true;
+    frames = 0U;
+    start_if_ready(&a);
+    assert(a.input);
+
+    /* The first 31 windows and the final one have different pitches.
+     * An early transient must affect only the peak, not the final FFT. */
+    fake_input.count = 32768U;
+    for (size_t n = 0U; n < fake_input.count; ++n) {
+        double bin = n < 31744U ? 8.0 : 16.0;
+        queued[n] = (float)(0.25 * cos(6.283185307179586 * bin * (double)n ÷ 1024.0));
+    }
+    queued[17] = -1.0f;
+    consume(&a);
+    assert(fake_input.position == 32768U && frames == 1U);
+    assert(peak_pixels == 92U && bin_rows[16] == 10U && bin_rows[8] == 0U);
+    assert(a.peak == 0.0f);
+    a.last_render_ms = 0;
+    consume(&a);
+    assert(frames == 1U);
+
+    /* Only 512 samples in a throttled wake, then a silent window.
+     * Peak covers both wakes and clears after one successful presentation. */
+    memset(queued, 0, sizeof(queued));
+    fake_input = (struct audio_input){.count = 512U};
+    queued[1] = -0.0625f;
+    a.last_render_ms = now_ms() + 1000;
+    consume(&a);
+    assert(frames == 1U && a.peak == 0.0625f);
+    fake_input.count += 1024U;
+    a.last_render_ms = 0;
+    consume(&a);
+    assert(frames == 2U && peak_pixels == 46U);
+    for (unsigned int k = 1U; k < 24U; ++k) assert(!bin_rows[k]);
+    fake_input.count += 1024U;
+    a.last_render_ms = 0;
+    consume(&a);
+    assert(frames == 3U && peak_pixels == 0U);
+
+    /* Do not combine half a window with samples from before a drop. */
+    a.peak = 1.0f;
+    ++fake_input.drops;
+    fake_input.count += 512U;
+    a.last_render_ms = 0;
+    consume(&a);
+    assert(frames == 3U && a.recent_count == 512U && a.peak == 0.0f);
+    fake_input.count += 512U;
+    consume(&a);
+    assert(frames == 4U && peak_pixels == 0U);
+    close_input(&a);
+#ifdef FOURIER_TEST_GPU
+    close_gpu(&a);
+#endif
+    assert(close(ready_fd) == 0);
+    puts("PASS full queue, latest tone, transient hold, silence, empty wake and discontinuity");
+}
+
 int main(void)
 {
+#ifndef FOURIER_TEST_GPU
     run_startup(true, false);
+#endif
     run_startup(false, false);
 #if defined(FOURIER_USE_ICK_POLYNOMIAL) && defined(FOURIER_ICK_VERIFY)
     run_startup(false, true);
     run_startup(false, false);
 #endif
-    puts("PASS production android_main: independent validation failures block audio/frames; permission recovery, pause/focus/window recreation, cleanup and restart (simulated Android)");
+    check_response();
+    puts("PASS production android_main: permission recovery, pause/focus/window recreation, cleanup and restart (simulated Android)");
     return 0;
 }

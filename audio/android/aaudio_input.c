@@ -10,7 +10,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define BUFFER_FRAMES 32768U
 struct audio_input {
     AAudioStream *stream;
     struct audio_properties properties;
@@ -128,9 +127,9 @@ enum audio_result audio_input_open(audio_input **out, struct audio_error *error)
     s->properties = (struct audio_properties){(uint32_t)rate, (uint32_t)channels,
         format == AAUDIO_FORMAT_PCM_FLOAT ? AUDIO_FLOAT32 : AUDIO_SIGNED16};
     size_t bytes = (size_t)channels * (format == AAUDIO_FORMAT_PCM_FLOAT ? sizeof(float) : sizeof(int16_t));
-    s->storage = calloc(BUFFER_FRAMES, bytes);
+    s->storage = calloc(ANDROID_AUDIO_INPUT_BUFFER_FRAMES, bytes);
     if (!s->storage) { result = AUDIO_NO_MEMORY; goto failure; }
-    if (!pcm_ring_init(&s->ring, s->storage, BUFFER_FRAMES, bytes)) {
+    if (!pcm_ring_init(&s->ring, s->storage, ANDROID_AUDIO_INPUT_BUFFER_FRAMES, bytes)) {
         result = AUDIO_UNSUPPORTED; goto failure;
     }
     *out = s;

@@ -10,6 +10,8 @@
 #include "native_window_output.h"
 #include "pcm_block.h"
 #include "wegert.h"
+#include "charcoal.h"
+#include "voice_level.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -56,17 +58,13 @@ struct application {
     bool validation_passed;
     float recent[SAMPLE_COUNT];
     size_t recent_count;
+    float peak;
     uint32_t dropped;
     int64_t last_render_ms;
     uint64_t frame_number;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec value;
-    (void)clock_gettime(CLOCK_MONOTONIC, &value);
-    return (int64_t)value.tv_sec * 1000 + value.tv_nsec ÷ 1000000;
-}
+#include "voice_capture.h"
 
 static bool near(double actual, double expected, double tolerance)
 {
@@ -113,38 +111,6 @@ static bool coefficient_self_test(void)
         coefficients[8].real, coefficients[8].imaginary,
         coefficients[16].real, coefficients[16].imaginary);
     return passed;
-}
-
-static void close_input(struct application *a)
-{
-    if (!a->input) return;
-    (void)ALooper_removeFd(a->app->looper,
-                           android_audio_input_ready_fd(a->input));
-    enum audio_result stopped = audio_input_stop(a->input);
-    enum audio_result closed = audio_input_close(&a->input);
-    LOG("VOICE_MIC_CLOSE stop=%s close=%s",
-        audio_result_text(stopped), audio_result_text(closed));
-    a->recent_count = 0U;
-    a->dropped = 0U;
-}
-
-static void remember_samples(struct application *a, const float *mono,
-                             size_t count)
-{
-    if (count >= SAMPLE_COUNT) {
-        memcpy(a->recent, mono + count - SAMPLE_COUNT, sizeof(a->recent));
-        a->recent_count = SAMPLE_COUNT;
-        return;
-    }
-
-    size_t keep = a->recent_count;
-    if (keep > SAMPLE_COUNT - count) keep = SAMPLE_COUNT - count;
-    if (keep && keep < a->recent_count) {
-        memmove(a->recent, a->recent + (a->recent_count - keep),
-                keep * sizeof(*a->recent));
-    }
-    memcpy(a->recent + keep, mono, count * sizeof(*mono));
-    a->recent_count = keep + count;
 }
 
 static void strongest_positive_bins(
@@ -279,6 +245,44 @@ static bool render_spectral_field(const struct complex_value coefficients[SAMPLE
     return complex_plot_raster(mapping, domain, pixels, RENDER_PIXELS);
 }
 
+static struct rgb24 meter_color(uint32_t argb)
+{
+    return (struct rgb24){(uint8_t)(argb >> 16), (uint8_t)(argb >> 8), (uint8_t)argb};
+}
+
+/* Same coordinates as the live shader, measured from the lower left.
+ * With a normalized FFT and periodic Hann, a bin-centered cosine of
+ * amplitude A contributes A/4 to its positive-frequency bin. */
+static void draw_voice_levels(struct rgb24 *pixels,
+                              const struct complex_value *coefficients,
+                              unsigned int peak_width)
+{
+    _Static_assert(RENDER_WIDTH == 96U && RENDER_HEIGHT == 192U &&
+                   TERM_COUNT == 24U, "live meter geometry");
+    const struct rgb24 background = meter_color(CHARCOAL_BACKGROUND);
+    const struct rgb24 spectrum = meter_color(CHARCOAL_SUCCESS);
+    const struct rgb24 peak = meter_color(CHARCOAL_WARNING);
+    const struct rgb24 track = meter_color(CHARCOAL_BORDER);
+    for (size_t y = 4U; y <= 21U; ++y) {
+        struct rgb24 *row = pixels + (RENDER_HEIGHT - 1U - y) * RENDER_WIDTH;
+        for (size_t x = 1U; x <= 94U; ++x) row[x] = background;
+        if (y == 5U || y == 6U)
+            for (size_t x = 0U; x < 92U; ++x)
+                row[2U + x] = x < peak_width ? peak : track;
+    }
+    for (size_t bin = 1U; bin < TERM_COUNT; ++bin) {
+        struct complex_value c = coefficients[bin];
+        float amplitude = 4.0f * hypotf((float)c.real, (float)c.imaginary);
+        float rows = floorf(12.5f + log2f(fmaxf(0x1p-12f, amplitude)));
+        size_t height = (size_t)fminf(12.0f, rows);
+        size_t x = 2U + 4U * (bin - 1U);
+        for (size_t y = 8U; y < 8U + height; ++y) {
+            struct rgb24 *row = pixels + (RENDER_HEIGHT - 1U - y) * RENDER_WIDTH;
+            row[x] = row[x + 1U] = row[x + 2U] = spectrum;
+        }
+    }
+}
+
 static bool render_voice(struct application *a)
 {
     if (!a->validation_passed) return false;
@@ -290,6 +294,7 @@ static bool render_voice(struct application *a)
         log_spectrum(a, coefficients, input_rms, framed_rms, frame_number);
     struct rgb24 pixels[RENDER_PIXELS];
     if (!render_spectral_field(coefficients, pixels)) return false;
+    draw_voice_levels(pixels, coefficients, voice_peak_width(a->peak));
 
     enum native_window_output_result result = android_window_present_rgb24(
         a->app->window, pixels, RENDER_WIDTH, RENDER_HEIGHT, RENDER_PIXELS);
@@ -345,7 +350,7 @@ static void start_if_ready(struct application *a)
         return;
     }
 
-    a->last_render_ms = 0;
+    reset_capture(a);
     LOG("VOICE_STARTED rate=%u channels=%u format=%s samples=%u "
         "window_ms=%.3f render=%ux%u interval_ms=%d terms=%u "
         "field_max_radius=%.6f noise_gate=none",
@@ -393,55 +398,7 @@ static void command(struct android_app *app, int32_t code)
 static void consume(struct application *a)
 {
     if (!a->validation_passed || !a->input) return;
-
-    uint64_t notification;
-    ssize_t drained = read(android_audio_input_ready_fd(a->input),
-                           &notification, sizeof(notification));
-    (void)drained;
-
-    for (unsigned int batch = 0U; batch < 16U; ++batch) {
-        unsigned char raw[READ_FRAMES * 8U * sizeof(float)];
-        float mono[READ_FRAMES];
-        size_t received = 0U;
-        enum audio_result result = audio_input_read(
-            a->input, raw, READ_FRAMES, &received);
-        if (result != AUDIO_OK) {
-            LOG("VOICE_INPUT_ERROR %s", audio_result_text(result));
-            close_input(a);
-            return;
-        }
-        const size_t frame_count ← received;
-        if (frame_count > READ_FRAMES) {
-            LOG("VOICE_INPUT_CAPACITY frames=%zu capacity=%u", frame_count, READ_FRAMES);
-            close_input(a);
-            return;
-        }
-        if (!frame_count) break;
-        if (!fourier_pcm_mono(a->properties, raw, frame_count,
-                              mono, READ_FRAMES)) {
-            LOG("VOICE_PCM_ERROR");
-            close_input(a);
-            return;
-        }
-
-        uint32_t dropped = audio_input_dropped_frames(a->input);
-        if (dropped != a->dropped) {
-            LOG("VOICE_DISCONTINUITY dropped=%u", dropped);
-            a->dropped = dropped;
-            a->recent_count = 0U;
-        }
-
-        remember_samples(a, mono, frame_count);
-        int64_t now = now_ms();
-        if (a->recent_count == SAMPLE_COUNT &&
-            now - a->last_render_ms >= FRAME_INTERVAL_MS) {
-            if (!render_voice(a)) {
-                close_input(a);
-                return;
-            }
-            a->last_render_ms = now;
-        }
-    }
+    consume_capture(a);
 }
 
 void android_main(struct android_app *app)
