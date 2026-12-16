@@ -3,6 +3,7 @@
 
 #include <android/native_window.h>
 
+#include <stdbool.h>
 #include <stddef.h>
 
 enum gpu_voice_result {
@@ -15,7 +16,6 @@ enum gpu_voice_result {
 
 struct gpu_voice_pipeline;
 #ifdef FOURIER_GPU_DIAGNOSTICS
-#include <stdbool.h>
 bool gpu_voice_pipeline_read_coefficients(struct gpu_voice_pipeline *, float *, size_t);
 #endif
 
@@ -28,10 +28,10 @@ struct gpu_voice_pipeline *gpu_voice_pipeline_create(
 
 void gpu_voice_pipeline_destroy(struct gpu_voice_pipeline **pipeline);
 
-/* Set the complex rectangle for subsequent draws. Its centre is in field
- * coordinates, with zoom 1 at the origin restoring the original domain. */
+/* At the origin, zoom 0.4 fits the disk and zoom 1 restores the original
+ * rectangle. The caller selects the samples. Held selects the play icon. */
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
-    float zoom, float center_real, float center_imaginary);
+    float zoom, float center_real, float center_imaginary, bool held);
 
 enum gpu_voice_result gpu_voice_pipeline_render(
     struct gpu_voice_pipeline *pipeline,

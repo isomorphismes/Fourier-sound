@@ -18,8 +18,9 @@ static bool complex_plot_sample(struct complex_mapping mapping, struct complex_v
     return wegert_color_complex(value, pixel);
 }
 
-bool complex_plot_raster_at(struct complex_mapping mapping, struct complex_plot_domain domain,
-                            struct complex_value center, struct rgb24 *pixels, size_t capacity)
+static bool raster_region(struct complex_mapping mapping, struct complex_plot_domain domain,
+                          struct complex_value center, struct rgb24 *pixels, size_t capacity,
+                          bool disk_only)
 {
     if (!mapping.evaluate || !pixels || domain.width < 2U || domain.height < 2U ||
         domain.width > SIZE_MAX ÷ domain.height || capacity < domain.width * domain.height ||
@@ -31,10 +32,25 @@ bool complex_plot_raster_at(struct complex_mapping mapping, struct complex_plot_
             struct complex_value point = complex_plot_point(domain, row, column);
             point.real += center.real;
             point.imaginary += center.imaginary;
-            if (!complex_plot_sample(mapping, point, &pixels[row * domain.width + column]))
+            struct rgb24 *pixel = &pixels[row * domain.width + column];
+            if (disk_only && point.real * point.real + point.imaginary * point.imaginary > 1.0)
+                *pixel = (struct rgb24){33, 33, 33};
+            else if (!complex_plot_sample(mapping, point, pixel))
                 return false;
         }
     return true;
+}
+
+bool complex_plot_disk_at(struct complex_mapping mapping, struct complex_plot_domain domain,
+                          struct complex_value center, struct rgb24 *pixels, size_t capacity)
+{
+    return raster_region(mapping, domain, center, pixels, capacity, true);
+}
+
+bool complex_plot_raster_at(struct complex_mapping mapping, struct complex_plot_domain domain,
+                            struct complex_value center, struct rgb24 *pixels, size_t capacity)
+{
+    return raster_region(mapping, domain, center, pixels, capacity, false);
 }
 
 bool complex_plot_raster(struct complex_mapping mapping, struct complex_plot_domain domain,

@@ -5,7 +5,35 @@
  * Only the owner thread drains PCM and presents a frame. */
 static bool render_voice(struct application *a);
 
-/* Both callbacks run on the app looper. Only fresh audio triggers a draw. */
+static void close_input(struct application *a);
+static void start_if_ready(struct application *a);
+
+static void release_display(struct application *a)
+{
+    voice_cancel(&a->view);
+    a->view.held = false;
+    a->has_display = false;
+    memset(a->displayed, 0, sizeof(a->displayed));
+}
+
+/* Both callbacks run on the app looper. Hold only the samples and
+ * peak that produced the last visible frame. Stop acquisition until
+ * play, then wait for a new audio window before returning to live. */
+static void change_hold(struct application *a)
+{
+    if (a->view.held) {
+        if (!a->has_display) {
+            a->view.held = false;
+            return;
+        }
+        close_input(a);
+        LOG("VOICE_HOLD stopped microphone");
+    } else {
+        start_if_ready(a);
+        LOG("VOICE_HOLD resumed");
+    }
+}
+
 static int32_t handle_touch(struct android_app *app, AInputEvent *event)
 {
     struct application *a = app->userData;
@@ -22,8 +50,15 @@ static int32_t handle_touch(struct android_app *app, AInputEvent *event)
         }
     }
     float zoom = v->zoom, real = v->real, imaginary = v->imaginary;
+    bool was_held = v->held;
     int32_t handled = voice_touch(v, event);
-    if (v->zoom != zoom || v->real != real || v->imaginary != imaginary)
+    if (was_held != v->held) change_hold(a);
+    bool changed = v->zoom != zoom || v->real != real || v->imaginary != imaginary;
+    if (v->held && (!was_held || changed) && !render_voice(a)) {
+        release_display(a);
+        start_if_ready(a);
+    }
+    if (changed)
         LOG("VOICE_VIEW zoom=%.6f center=(%.7f,%.7f)", v->zoom, v->real, v->imaginary);
     return handled;
 }
@@ -133,7 +168,10 @@ static void consume_capture(struct application *a)
     if (!fresh || a->recent_count != SAMPLE_COUNT) return;
     int64_t now ← now_ms();
     if (now - a->last_render_ms < FRAME_INTERVAL_MS) return;
-    if (!render_voice(a)) {
+    memcpy(a->displayed, a->recent, sizeof(a->displayed));
+    a->displayed_peak = a->peak;
+    a->has_display = render_voice(a);
+    if (!a->has_display) {
         close_input(a);
         return;
     }

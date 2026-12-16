@@ -13,7 +13,7 @@ struct voice_view {
     float width, height;
     unsigned int contacts;
     float x, y, span;
-    bool tap, waiting;
+    bool tap, waiting, held;
     float down_x, down_y, tap_x, tap_y;
     int64_t down_time, tap_time;
 };
@@ -37,43 +37,66 @@ static void voice_window(struct voice_view *v, ANativeWindow *window)
     }
 }
 
-static float view_bound(float value, float limit)
+/* At 0.4x the short axis runs from -1.1 to 1.1. Keep the entire
+ * unit disk visible at that setting. At higher scales the center
+ * may follow any point inside the disk, including its rim. */
+static void place_view(struct voice_view *v, float zoom, float real, float imaginary)
 {
-    return fmaxf(-limit, fminf(limit, value));
+    v->zoom = fmaxf(0.4f, fminf(32.0f, zoom));
+    if (v->zoom <= 0.4f) {
+        v->real = v->imaginary = 0.0f;
+        return;
+    }
+    float radius = fmaxf(1.0f, hypotf(real, imaginary));
+    v->real = real ÷ radius;
+    v->imaginary = imaginary ÷ radius;
 }
 
-/* Inverse projection of a point on the old view, minus its offset in
- * the new one. Preserve the complex point under the moving midpoint
- * except at the original field's edges. Up is positive imaginary. */
+/* Complex displacement from the screen center, with positive imaginary up. */
+static float horizontal_offset(const struct voice_view *v, float x, float zoom)
+{
+    return (x ÷ v->width - 0.5f) * 0.88f ÷ zoom;
+}
+
+static float vertical_offset(const struct voice_view *v, float y, float zoom)
+{
+    return (0.5f - y ÷ v->height) * 1.76f ÷ zoom;
+}
+
 static void voice_move(struct voice_view *v, float x, float y, float span)
 {
-    const float before = v->zoom;
-    float after = before;
+    float zoom = v->zoom;
     if (v->contacts == 2U && v->span >= 1.0f && span >= 1.0f)
-        after = fmaxf(1.0f, fminf(32.0f, before * span ÷ v->span));
-    const float dx = 0.88f ÷ v->width;
-    const float dy = 1.76f ÷ v->height;
-    const float real = v->real + dx * ((v->x - v->width * 0.5f) ÷ before
-                                      - (x - v->width * 0.5f) ÷ after);
-    const float imag = v->imaginary - dy * ((v->y - v->height * 0.5f) ÷ before
-                                           - (y - v->height * 0.5f) ÷ after);
-    v->zoom = after;
-    v->real = view_bound(real, 0.44f * (1.0f - 1.0f ÷ after));
-    v->imaginary = view_bound(imag, 0.88f * (1.0f - 1.0f ÷ after));
+        zoom = fmaxf(0.4f, fminf(32.0f, zoom * span ÷ v->span));
+    float real = v->real + horizontal_offset(v, v->x, v->zoom);
+    float imaginary = v->imaginary + vertical_offset(v, v->y, v->zoom);
+    place_view(v, zoom, real - horizontal_offset(v, x, zoom),
+                        imaginary - vertical_offset(v, y, zoom));
 }
 
-/* A single finger can operate the full range even without multitouch. */
+/* The outer buttons fit the entire disk and hold the last displayed sound. */
 static bool press_zoom_control(struct voice_view *v)
 {
     float x = v->down_x * 96.0f ÷ v->width;
     float y = v->down_y * 192.0f ÷ v->height;
-    if (y < 12 || y >= 32 || x < 14 || x >= 82) return false;
-    if (x < 32) v->zoom = fmaxf(1.0f, v->zoom * 0.5f);
-    else if (x >= 64) v->zoom = fminf(32.0f, v->zoom * 2.0f);
-    else v->zoom = 1.0f;
-    v->real = view_bound(v->real, 0.44f * (1.0f - 1.0f ÷ v->zoom));
-    v->imaginary = view_bound(v->imaginary, 0.88f * (1.0f - 1.0f ÷ v->zoom));
+    if (y < 12 || y >= 32) return false;
+    if (x < 16) place_view(v, 0.4f, 0.0f, 0.0f);
+    else if (x < 32) place_view(v, v->zoom * 0.5f, v->real, v->imaginary);
+    else if (x < 64) place_view(v, 1.0f, 0.0f, 0.0f);
+    else if (x < 80) place_view(v, v->zoom < 0.5f ? 0.5f : v->zoom * 2.0f,
+                                v->real, v->imaginary);
+    else v->held = !v->held;
     return true;
+}
+
+static void focus_on_detail(struct voice_view *v)
+{
+    float row = v->down_y * 192.0f ÷ v->height;
+    if (row < 32.0f || row >= 170.0f) return;
+    float real = v->real + horizontal_offset(v, v->down_x, v->zoom);
+    float imaginary = v->imaginary + vertical_offset(v, v->down_y, v->zoom);
+    if (real * real + imaginary * imaginary <= 1.0f)
+        place_view(v, v->zoom * 2.0f, real, imaginary);
 }
 
 static int32_t voice_touch(struct voice_view *v, const AInputEvent *event)
@@ -132,9 +155,10 @@ static int32_t voice_touch(struct voice_view *v, const AInputEvent *event)
         if (v->tap && press_zoom_control(v)) tapped = false;
         if (tapped && v->waiting && now - v->tap_time <= 320000000 &&
             hypotf(x - v->tap_x, y - v->tap_y) <= 2.0f * slop) {
-            v->zoom = 1.0f;
-            v->real = v->imaginary = 0.0f;
+            place_view(v, 1.0f, 0.0f, 0.0f);
             tapped = false;
+        } else if (tapped) {
+            focus_on_detail(v);
         }
         v->waiting = tapped;
         v->tap_x = x;
@@ -144,7 +168,7 @@ static int32_t voice_touch(struct voice_view *v, const AInputEvent *event)
         v->contacts = 0;
         return 1;
     }
-    if (action == AMOTION_EVENT_ACTION_MOVE && count == v->contacts)
+    if (action == AMOTION_EVENT_ACTION_MOVE && count == v->contacts && !v->tap)
         voice_move(v, x, y, span);
     v->contacts = (unsigned int)count;
     v->span = span;

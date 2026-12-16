@@ -30,6 +30,12 @@ int main(void)
         assert(wegert_color_complex((struct complex_value){x*x*x-3*x*y*y-1,3*x*x*y-y*y*y},&expected));
         assert(memcmp(&expected,&pixels[row*3U+col],sizeof(expected))==0);
     }
+    assert(complex_plot_disk_at((struct complex_mapping){NULL, identity}, domain,
+                                (struct complex_value){0,0}, pixels, 9));
+    const struct rgb24 background = {33,33,33};
+    assert(memcmp(&background, &pixels[0], sizeof(background)) == 0);
+    assert(memcmp(&background, &pixels[1], sizeof(background)) != 0);
+    assert(memcmp(&background, &pixels[4], sizeof(background)) != 0);
     memset(pixels,0x55,sizeof(pixels));
     struct rgb24 unchanged[9]; memcpy(unchanged,pixels,sizeof(pixels));
     assert(!complex_plot_raster((struct complex_mapping){NULL,NULL},domain,pixels,9));

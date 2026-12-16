@@ -60,6 +60,8 @@ struct application {
     bool window_ready;
     bool validation_passed;
     float recent[SAMPLE_COUNT];
+    float displayed[SAMPLE_COUNT], displayed_peak;
+    bool has_display;
     size_t recent_count;
     float peak;
     uint32_t dropped;
@@ -205,7 +207,7 @@ static bool frame_voice_spectrum(const struct application *a,
     struct complex_value coefficients[SAMPLE_COUNT], double *input_rms, double *framed_rms)
 {
     float samples[SAMPLE_COUNT];
-    memcpy(samples, a->recent, sizeof(samples));
+    memcpy(samples, a->displayed, sizeof(samples));
 
     if (!fourier_frame_rms(samples, SAMPLE_COUNT, input_rms) ||
         !fourier_frame_remove_mean(samples, SAMPLE_COUNT) ||
@@ -248,7 +250,7 @@ static bool render_spectral_field(const struct complex_value coefficients[SAMPLE
     struct complex_plot_domain domain = {FIELD_X_RADIUS ÷ view->zoom,
         FIELD_Y_RADIUS ÷ view->zoom, RENDER_WIDTH, RENDER_HEIGHT};
     struct complex_value center = {view->real, view->imaginary};
-    return complex_plot_raster_at(mapping, domain, center, pixels, RENDER_PIXELS);
+    return complex_plot_disk_at(mapping, domain, center, pixels, RENDER_PIXELS);
 }
 
 static struct rgb24 meter_color(uint32_t argb)
@@ -294,14 +296,14 @@ static void draw_voice_levels(struct rgb24 *pixels,
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("no-tree-vectorize"), noinline))
 #endif
-static void draw_zoom_controls(struct rgb24 *pixels, float zoom)
+static void draw_zoom_controls(struct rgb24 *pixels, const struct voice_view *view)
 {
-    uint32_t bits[32];
-    voice_control_bits(zoom, bits);
+    uint32_t bits[48];
+    voice_control_bits(view->zoom, view->held, bits);
     for (unsigned int y = 0U; y < 16U; ++y)
-        for (unsigned int x = 0U; x < 64U; ++x) {
+        for (unsigned int x = 0U; x < 96U; ++x) {
             uint8_t gray = (uint8_t)voice_control_gray(bits, x, y);
-            pixels[(14U + y) * RENDER_WIDTH + 16U + x] = (struct rgb24){gray, gray, gray};
+            pixels[(14U + y) * RENDER_WIDTH + x] = (struct rgb24){gray, gray, gray};
         }
 }
 
@@ -316,8 +318,8 @@ static bool render_voice(struct application *a)
         log_spectrum(a, coefficients, input_rms, framed_rms, frame_number);
     struct rgb24 pixels[RENDER_PIXELS];
     if (!render_spectral_field(coefficients, &a->view, pixels)) return false;
-    draw_voice_levels(pixels, coefficients, voice_peak_width(a->peak));
-    draw_zoom_controls(pixels, a->view.zoom);
+    draw_voice_levels(pixels, coefficients, voice_peak_width(a->displayed_peak));
+    draw_zoom_controls(pixels, &a->view);
 
     enum native_window_output_result result = android_window_present_rgb24(
         a->app->window, pixels, RENDER_WIDTH, RENDER_HEIGHT, RENDER_PIXELS);
@@ -330,12 +332,13 @@ static bool render_voice(struct application *a)
     if (a->frame_number == 1U || a->frame_number % 20U == 0U) {
         LOG("VOICE_FRAME number=%" PRIu64
             " rate=%u samples=%u window_ms=%.3f terms=%u size=%ux%u "
-            "field_x=%.2f field_y=%.2f field_max_radius=%.6f",
+            "field_x=%.5f field_y=%.5f field_max_radius=%.6f",
             a->frame_number, a->properties.sample_rate, SAMPLE_COUNT,
             1000.0 * (double)SAMPLE_COUNT ÷ (double)a->properties.sample_rate,
             TERM_COUNT, RENDER_WIDTH, RENDER_HEIGHT,
-            FIELD_X_RADIUS, FIELD_Y_RADIUS,
-            hypot(FIELD_X_RADIUS, FIELD_Y_RADIUS));
+            FIELD_X_RADIUS ÷ a->view.zoom, FIELD_Y_RADIUS ÷ a->view.zoom,
+            fmin(1.0, hypot(fabs(a->view.real) + FIELD_X_RADIUS ÷ a->view.zoom,
+                           fabs(a->view.imaginary) + FIELD_Y_RADIUS ÷ a->view.zoom)));
     }
     return true;
 }
@@ -343,7 +346,7 @@ static bool render_voice(struct application *a)
 static void start_if_ready(struct application *a)
 {
     if (!a->validation_passed || !a->resumed || !a->focused ||
-        !a->window_ready || a->input) return;
+        !a->window_ready || a->input || a->view.held) return;
     if (!microphone_permission(a->app->activity)) {
         LOG("VOICE_PERMISSION microphone permission required");
         return;
@@ -395,7 +398,7 @@ static void command(struct android_app *app, int32_t code)
         start_if_ready(a);
         break;
     case APP_CMD_TERM_WINDOW:
-        voice_cancel(&a->view);
+        release_display(a);
         a->window_ready = false;
         close_input(a);
         break;
@@ -408,12 +411,12 @@ static void command(struct android_app *app, int32_t code)
         start_if_ready(a);
         break;
     case APP_CMD_LOST_FOCUS:
-        voice_cancel(&a->view);
+        release_display(a);
         a->focused = false;
         close_input(a);
         break;
     case APP_CMD_PAUSE:
-        voice_cancel(&a->view);
+        release_display(a);
         a->resumed = false;
         close_input(a);
         break;

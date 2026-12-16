@@ -11,6 +11,9 @@ struct complex_mapping {
     struct complex_value (*evaluate)(const void *state, struct complex_value point);
 };
 struct complex_plot_domain { double x_radius, y_radius; size_t width, height; };
+/* Skip polynomial evaluation outside the closed unit disk. */
+bool complex_plot_disk_at(struct complex_mapping mapping, struct complex_plot_domain domain,
+                          struct complex_value center, struct rgb24 *pixels, size_t capacity);
 bool complex_plot_raster_at(struct complex_mapping mapping, struct complex_plot_domain domain,
                             struct complex_value center, struct rgb24 *pixels, size_t capacity);
 bool complex_plot_raster(struct complex_mapping mapping, struct complex_plot_domain domain,

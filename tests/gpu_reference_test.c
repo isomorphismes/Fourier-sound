@@ -113,18 +113,19 @@ static void check(struct gpu_voice_pipeline *pipeline, unsigned int fixture,
     if (fixture == 0U || fixture == 2U || fixture >= 5U) assert(compared > 100U);
 }
 
-/* For these exact tones a periodic Hann puts half the centre coefficient
- * in either neighbour. Predict those heights without using the GPU FFT. */
-static bool check_controls(const unsigned char pixel[4], unsigned int x, unsigned int y, float zoom)
+static bool check_controls(const unsigned char pixel[4], unsigned int x, unsigned int y,
+                           float zoom, bool held)
 {
-    if (x < 16U || x >= 80U || y < 162U || y > 177U) return false;
-    uint32_t bits[32];
-    voice_control_bits(zoom, bits);
-    unsigned int gray = voice_control_gray(bits, x - 16U, 177U - y);
+    if (y < 162U || y > 177U) return false;
+    uint32_t bits[48];
+    voice_control_bits(zoom, held, bits);
+    unsigned int gray = voice_control_gray(bits, x, 177U - y);
     assert(pixel[0] == gray && pixel[1] == gray && pixel[2] == gray && pixel[3] == 255);
     return true;
 }
 
+/* For these exact tones a periodic Hann puts half the centre coefficient
+ * in either neighbour. Predict those heights without using the GPU FFT. */
 static void check_live(struct gpu_voice_pipeline *pipeline, unsigned int bin,
                        double amplitude, unsigned int rows, unsigned int peak_width)
 {
@@ -149,7 +150,7 @@ static void check_live(struct gpu_voice_pipeline *pipeline, unsigned int bin,
     const unsigned char bar[] = {168, 213, 186, 255};
     for (unsigned int y = 0U; y < 192U; ++y) {
         for (unsigned int x = 0U; x < 96U; ++x) {
-            if (check_controls(live[y][x], x, y, 1.0f)) continue;
+            if (check_controls(live[y][x], x, y, 1.0f, false)) continue;
             const unsigned char *expected = plain[y][x];
             if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) {
                 expected = charcoal;
@@ -182,10 +183,10 @@ static void check_view(struct gpu_voice_pipeline *pipeline)
     unsigned char original[192][96][4], zoomed[192][96][4], reset[192][96][4];
     assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, original);
-    gpu_voice_pipeline_view(pipeline, 8.0f, 0.125f, -0.55f);
+    gpu_voice_pipeline_view(pipeline, 8.0f, 0.125f, -0.55f, false);
     assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, zoomed);
-    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false);
     assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, reset);
     assert(glGetError() == GL_NO_ERROR);
@@ -193,7 +194,7 @@ static void check_view(struct gpu_voice_pipeline *pipeline)
     assert(memcmp(original, zoomed, sizeof(original)) != 0);
     for (unsigned int y ← 0U; y < 192U; ++y) {
         for (unsigned int x ← 0U; x < 96U; ++x) {
-            if (check_controls(zoomed[y][x], x, y, 8.0f)) continue;
+            if (check_controls(zoomed[y][x], x, y, 8.0f, false)) continue;
             if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) {
                 assert(memcmp(original[y][x], zoomed[y][x], 4U) == 0);
                 continue;
@@ -211,6 +212,44 @@ static void check_view(struct gpu_voice_pipeline *pipeline)
         }
     }
     puts("PASS GPU view: off-centre 8x polynomial, fixed meter, byte-exact reset");
+}
+
+static void check_disk(struct gpu_voice_pipeline *pipeline)
+{
+    const float impulse[COUNT] = {1.0f};
+    const unsigned char charcoal[4] = {33, 33, 33, 255};
+    unsigned char live[192][96][4], held[192][96][4];
+    gpu_voice_pipeline_view(pipeline, 0.4f, 0.0f, 0.0f, false);
+    assert(gpu_voice_pipeline_render_live(pipeline, impulse, COUNT, 42U) == GPU_VOICE_OK);
+    glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, live);
+    gpu_voice_pipeline_view(pipeline, 0.4f, 0.0f, 0.0f, true);
+    assert(gpu_voice_pipeline_render_live(pipeline, impulse, COUNT, 42U) == GPU_VOICE_OK);
+    glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, held);
+    assert(glGetError() == GL_NO_ERROR);
+
+    /* Independently sample the ring, pause bars and solid play triangle. */
+    assert(live[170][3][0] == 244 && live[170][7][0] == 33);
+    assert(live[170][85][0] == 244 && live[170][87][0] == 33 && live[170][90][0] == 244);
+    assert(held[170][87][0] == 244 && held[173][90][0] == 33);
+    unsigned int disk_pixels = 0U;
+    for (unsigned int y = 0U; y < 192U; ++y) {
+        double imaginary = -2.2 + 4.4 * y ÷ 191.0;
+        for (unsigned int x = 0U; x < 96U; ++x) {
+            if (check_controls(live[y][x], x, y, 0.4f, false)) {
+                assert(check_controls(held[y][x], x, y, 0.4f, true));
+                continue;
+            }
+            assert(memcmp(live[y][x], held[y][x], 4U) == 0);
+            if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) continue;
+            double real = -1.1 + 2.2 * x ÷ 95.0;
+            bool inside = hypot(real, imaginary) <= 1.0;
+            assert((memcmp(live[y][x], charcoal, 4U) != 0) == inside);
+            if (inside) ++disk_pixels;
+        }
+    }
+    assert(disk_pixels == 5896U);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false);
+    puts("PASS GPU unit disk and pause/play icons at constant zoom");
 }
 
 int main(int argc, char **argv)
@@ -239,6 +278,7 @@ int main(int argc, char **argv)
     assert(pipeline);
     const float silent[COUNT] = {0};
     check_view(pipeline);
+    check_disk(pipeline);
     assert(gpu_voice_pipeline_render_live(pipeline, silent, COUNT, 93U) == GPU_VOICE_INVALID);
     check_live(pipeline, 0U, 0.0, 0U, 0U);
     check_live(pipeline, 2U, 0.03125, 7U, 19U);

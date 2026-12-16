@@ -131,8 +131,8 @@ jobs:
             build/fourier-voice-${{ matrix.abi }}.apk.sha256
             build/*-${{ matrix.abi }}.receipt.tsv
             build/source-commit.txt
-            build/fourier-voice-*-v11.apk*
-            build/*-v11.receipt.tsv
+            build/fourier-voice-*-v12.apk*
+            build/*-v12.receipt.tsv
             build/measured/${{ matrix.abi }}/
             build/freestanding/${{ matrix.abi }}/
           if-no-files-found: error

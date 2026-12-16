@@ -37,6 +37,8 @@ struct application {
     bool focused;
     bool window_ready;
     float recent[SAMPLE_COUNT];
+    float displayed[SAMPLE_COUNT], displayed_peak;
+    bool has_display;
     size_t recent_count;
     float peak;
     uint32_t dropped;
@@ -73,7 +75,7 @@ static bool prepare_gpu(struct application *a)
 static bool render_voice(struct application *a)
 {
     float samples[SAMPLE_COUNT];
-    memcpy(samples, a->recent, sizeof(samples));
+    memcpy(samples, a->displayed, sizeof(samples));
 
     double input_rms = 0.0;
     double framed_rms = 0.0;
@@ -84,10 +86,10 @@ static bool render_voice(struct application *a)
         return false;
 
     if (!prepare_gpu(a)) return false;
-    gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary);
+    gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary, a->view.held);
     enum gpu_voice_result result =
         gpu_voice_pipeline_render_live(a->gpu, samples, SAMPLE_COUNT,
-                                       voice_peak_width(a->peak));
+                                       voice_peak_width(a->displayed_peak));
     if (result != GPU_VOICE_OK) {
         LOG("VOICE_GPU_RENDER_ERROR %s", gpu_voice_result_text(result));
         close_gpu(a);
@@ -107,7 +109,7 @@ static bool render_voice(struct application *a)
 
 static void start_if_ready(struct application *a)
 {
-    if (!a->resumed || !a->focused || !a->window_ready || a->input) return;
+    if (!a->resumed || !a->focused || !a->window_ready || a->input || a->view.held) return;
     if (!microphone_permission(a->app->activity)) {
         LOG("VOICE_PERMISSION microphone permission required");
         return;
@@ -159,7 +161,7 @@ static void command(struct android_app *app, int32_t code)
         start_if_ready(a);
         break;
     case APP_CMD_TERM_WINDOW:
-        voice_cancel(&a->view);
+        release_display(a);
         a->window_ready = false;
         close_input(a);
         close_gpu(a);
@@ -173,12 +175,12 @@ static void command(struct android_app *app, int32_t code)
         start_if_ready(a);
         break;
     case APP_CMD_LOST_FOCUS:
-        voice_cancel(&a->view);
+        release_display(a);
         a->focused = false;
         close_input(a);
         break;
     case APP_CMD_PAUSE:
-        voice_cancel(&a->view);
+        release_display(a);
         a->resumed = false;
         close_input(a);
         break;

@@ -36,7 +36,8 @@ struct gpu_voice_pipeline {
     GLint render_center;
     GLint render_size;
     GLint render_peak_width, render_controls;
-    uint32_t controls[32];
+    uint32_t controls[48];
+    bool held;
     float zoom;
     float radius_x, radius_y;
     float center_real, center_imaginary;
@@ -126,7 +127,7 @@ static const char *fragment_source =
     "uniform vec2 uRadius;\n"
     "uniform vec2 uCenter;\n"
     "uniform vec2 uSize;\n"
-    "uniform highp uvec2 uControls[16];\n"
+    "uniform highp uvec3 uControls[16];\n"
     "uniform int uPeakWidth;\n"
     "in vec2 vUv;\n"
     "layout(location = 0) out vec4 fragmentColor;\n"
@@ -203,18 +204,24 @@ static const char *fragment_source =
     "        fragmentColor = vec4(liveMeter(p.x, p.y) / 255.0, 1.0);\n"
     "        return;\n"
     "    }\n"
-    "    int x = p.x - 16, y = 177 - p.y;\n"
-    "    if (uPeakWidth >= 0 && x >= 0 && x < 64 && y >= 0 && y < 16) {\n"
+    "    int x = p.x, y = 177 - p.y;\n"
+    "    if (uPeakWidth >= 0 && y >= 0 && y < 16) {\n"
     "        uint word = uControls[y][x / 32];\n"
     "        bool ink = (word & (1u << uint(x % 32))) != 0u;\n"
-    "        float gray = ink ? 244.0 : ((x < 16 || x >= 48) ? 56.0 : 33.0);\n"
+    "        bool stepButton = (x >= 16 && x < 32) || (x >= 64 && x < 80);\n"
+    "        float gray = ink ? 244.0 : (stepButton ? 56.0 : 33.0);\n"
     "        fragmentColor = vec4(vec3(gray / 255.0), 1.0);\n"
     "        return;\n"
     "    }\n"
     "    vec2 unit = (gl_FragCoord.xy - vec2(0.5)) / (uSize - vec2(1.0));\n"
     "    vec2 z = vec2(mix(-uRadius.x, uRadius.x, unit.x),\n"
     "                  mix(-uRadius.y, uRadius.y, unit.y));\n"
-    "    fragmentColor = vec4(wegertColor(polynomial(z + uCenter)), 1.0);\n"
+    "    z += uCenter;\n"
+    "    if (uPeakWidth >= 0 && dot(z, z) > 1.0) {\n"
+    "        fragmentColor = vec4(vec3(33.0 / 255.0), 1.0);\n"
+    "        return;\n"
+    "    }\n"
+    "    fragmentColor = vec4(wegertColor(polynomial(z)), 1.0);\n"
     "}\n";
 
 static bool power_of_two(size_t value)
@@ -504,7 +511,7 @@ struct gpu_voice_pipeline *gpu_voice_pipeline_create(
     pipeline->sample_count = sample_count;
     pipeline->term_count = term_count;
     pipeline->fft_bits = bit_count(sample_count);
-    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false);
 
     if (!initialize_egl(
             pipeline, window, requested_width, requested_height) ||
@@ -604,12 +611,13 @@ static enum gpu_voice_result run_fft(
 }
 
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
-    float zoom, float center_real, float center_imaginary)
+    float zoom, float center_real, float center_imaginary, bool held)
 {
-    if (!pipeline || !(zoom >= 1.0f && zoom <= 32.0f)) return;
-    if (pipeline->zoom != zoom) {
-        voice_control_bits(zoom, pipeline->controls);
+    if (!pipeline || !(zoom >= 0.4f && zoom <= 32.0f)) return;
+    if (pipeline->zoom != zoom || pipeline->held != held) {
+        voice_control_bits(zoom, held, pipeline->controls);
         pipeline->zoom = zoom;
+        pipeline->held = held;
     }
     pipeline->radius_x ← 0.44f ÷ zoom;
     pipeline->radius_y ← 0.88f ÷ zoom;
@@ -636,7 +644,7 @@ static enum gpu_voice_result render(
     glUniform2f(pipeline->render_radius, pipeline->radius_x, pipeline->radius_y);
     glUniform2f(pipeline->render_center, pipeline->center_real, pipeline->center_imaginary);
     glUniform2f(pipeline->render_size, (float)pipeline->width, (float)pipeline->height);
-    if (peak_width >= 0) glUniform2uiv(pipeline->render_controls, 16, pipeline->controls);
+    if (peak_width >= 0) glUniform3uiv(pipeline->render_controls, 16, pipeline->controls);
     glUniform1i(pipeline->render_peak_width, peak_width);
     glViewport(0, 0, pipeline->width, pipeline->height);
     glDrawArrays(GL_TRIANGLES, 0, 3);

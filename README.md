@@ -67,11 +67,19 @@ native window. The separate `android/native_main.c` remains the simpler
 microphone acceptance program. Both are native-only Android applications
 without application DEX; neither is presently libc-free.
 
-In Fourier Voice v11, tap + or − to double or halve magnification. Tap the
-number to reset. Spread two fingers to zoom in around their midpoint.
-Pinch to zoom out, drag with one finger to pan, and double-tap to return
-to the full field. Both renderers evaluate the live polynomial over the
-selected region at 1× to 32×. The spectrum and peak meter stay fixed.
+In Fourier Voice v12, tap the ring to see the entire unit disk at 0.4×.
+Tap a colored point to center it and double the magnification. Drag to pan,
+pinch around the moving midpoint, or use − and + for steps up to 32×.
+The number and a double-tap both return to the original 1× rectangle.
+
+Pause stops the microphone and holds the 1,024 samples behind the last
+picture. The plot and both meters use that frame while you navigate.
+Play starts fresh capture. Leaving the app clears the hold.
+
+The polynomial has zero constant term. Near the origin a term such as
+`c₁z` often dominates. Scaling the coordinates by a positive number leaves
+that term's phase unchanged. Try a point near the rim to see the influence
+of the higher powers. Pixels outside the disk are charcoal.
 
 Florence Nightingale's 1890 recording supplies a deterministic **offline** movie
 example, not proof of microphone or HAL access. The goal is real, physically

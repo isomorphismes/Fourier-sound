@@ -159,11 +159,12 @@ int ALooper_removeFd(ALooper *looper, int fd)
 struct gpu_voice_pipeline { bool ready; };
 static struct gpu_voice_pipeline driver;
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline, float zoom,
-                             float real, float imaginary)
+                             float real, float imaginary, bool held)
 {
+    (void)held;
     assert(pipeline == &driver && driver.ready);
-    assert(zoom >= 1.0f && zoom <= 32.0f);
-    assert(fabsf(real) <= 0.44f && fabsf(imaginary) <= 0.88f);
+    assert(zoom >= 0.4f && zoom <= 32.0f);
+    assert(hypotf(real, imaginary) <= 1.000001f);
 }
 struct gpu_voice_pipeline *gpu_voice_pipeline_create(ANativeWindow *window,
     size_t count, size_t terms, int width, int height)
@@ -290,6 +291,17 @@ static void run_startup(bool coefficient_failure, bool polynomial_failure)
     }
 }
 
+static void tap_at(struct application *a, float x, float y)
+{
+    AInputEvent tap = {.type = AINPUT_EVENT_TYPE_MOTION, .count = 1U,
+        .x = {x}, .y = {y}, .time = 1000000000 + a->view.tap_time};
+    tap.action = AMOTION_EVENT_ACTION_DOWN;
+    assert(handle_touch(a->app, &tap));
+    tap.time += 50000000;
+    tap.action = AMOTION_EVENT_ACTION_UP;
+    assert(handle_touch(a->app, &tap));
+}
+
 static void check_view(struct application *a)
 {
     struct android_app *app = a->app;
@@ -336,7 +348,8 @@ static void check_view(struct application *a)
     assert(v->zoom == 32.0f && fabsf(v->real) < 0.44f && fabsf(v->imaginary) < 0.88f);
     v->span = 400.0f;
     voice_move(v, 100.0f, 200.0f, 2.0f);
-    assert(v->zoom == 1 && v->real == 0 && v->imaginary == 0);
+    assert(v->zoom == 0.4f && v->real == 0 && v->imaginary == 0);
+    place_view(v, 1.0f, 0, 0);
     voice_cancel(v);
     v->width = 96;
     v->height = 192;
@@ -352,6 +365,27 @@ static void check_view(struct application *a)
         assert(handle_touch(app, &e));
         assert(v->zoom == expected_zoom[i]);
     }
+    tap_at(a, 240, 360);
+    assert(v->zoom == 2.0f && fabsf(v->real - 0.088f) < 1e-6f &&
+           fabsf(v->imaginary - 0.088f) < 1e-6f);
+    tap_at(a, 300, 92);
+    assert(v->zoom == 4.0f && fabsf(v->real - 0.088f) < 1e-6f);
+    tap_at(a, 32, 92);
+    assert(v->zoom == 0.4f && v->real == 0 && v->imaginary == 0);
+    tap_at(a, 200, 160);
+    assert(v->zoom == 0.4f); /* Outside the disk. */
+    tap_at(a, 360, 400);
+    assert(v->zoom == 0.8f && fabsf(v->real - 0.88f) < 1e-6f);
+    for (unsigned int i = 0; i < 6U; ++i) tap_at(a, 300, 92);
+    assert(v->zoom == 32.0f && fabsf(v->real - 0.88f) < 1e-6f);
+    tap_at(a, 200, 92);
+    tap_at(a, 100, 92);
+    assert(v->zoom == 0.5f);
+    tap_at(a, 100, 92);
+    assert(v->zoom == 0.4f);
+    tap_at(a, 200, 92);
+    assert(v->zoom == 1.0f && v->real == 0 && v->imaginary == 0);
+    puts("PASS full disk, tap to inspect a rim detail through 32x and reset");
     puts("PASS zoom buttons and reduced window recovery");
     puts("PASS off-center pinch, pointer handoff, pan, cancel, double-tap reset and bounds");
 }
@@ -419,6 +453,29 @@ static void check_response(void)
     fake_input.count += 512U;
     consume(&a);
     assert(frames == 4U && peak_pixels == 0U);
+    fake_input = (struct audio_input){.count = 1024U};
+    for (size_t n = 0U; n < 1024U; ++n)
+        queued[n] = (float)(0.25 * cos(6.283185307179586 * 8.0 * (double)n ÷ 1024.0));
+    a.last_render_ms = 0;
+    consume(&a);
+    assert(frames == 5U && bin_rows[8] == 10U);
+    unsigned int saved_peak = peak_pixels;
+    /* A subsequent partial update must never replace the visible signal. */
+    memset(a.recent, 0, sizeof(a.recent));
+    tap_at(&a, 365, 92);
+    assert(a.view.held && !a.input && frames == 6U);
+    tap_at(&a, 240, 360);
+    assert(frames == 7U && bin_rows[8] == 10U && peak_pixels == saved_peak);
+    assert(a.view.zoom == 2.0f && !a.input);
+    tap_at(&a, 365, 92);
+    assert(!a.view.held && a.input && a.recent_count == 0U);
+    memset(queued, 0, sizeof(queued));
+    consume(&a);
+    assert(frames == 8U && bin_rows[8] == 0U && peak_pixels == 0U);
+    tap_at(&a, 365, 92);
+    command(&app, APP_CMD_PAUSE);
+    assert(!a.view.held && !a.has_display && !a.input);
+    puts("PASS hold closes the microphone, redraws last visible samples and resumes fresh");
     close_input(&a);
 #ifdef FOURIER_TEST_GPU
     close_gpu(&a);
