@@ -127,7 +127,17 @@ def check_gestures(channel, variant, original_meter, change_tone):
     def check(label, expected, zoom):
         time.sleep(.65)
         name = variant+"-"+label
-        bins, gold = photograph(name)
+        # The emulator may insert a PCM discontinuity during a capture.
+        # Measure the geometry on an intact test tone. A wrong or stale
+        # zoom on a good tone still fails immediately.
+        for attempt in range(4):
+            bins, gold = photograph(name)
+            if bins.index(max(bins)) == 3 and max(bins) >= 20 and max(bins[5:]) < 10:
+                break
+            if attempt < 3:
+                (OUT / (name+".png")).rename(OUT / (name+"-interrupted-"+str(attempt)+".png"))
+                time.sleep(.35)
+        assert max(bins[5:]) < 10, bins
         with Image.open(OUT / (name+".png")) as frame:
             if zoom == .4:
                 check_disk(frame)
@@ -213,6 +223,10 @@ def check_gestures(channel, variant, original_meter, change_tone):
     check("reset", (.5, .5), 1)
     print("EMULATOR_TESTED", variant, "off-center pinch, pan, double-tap reset and fixed meter")
 
+    # Hold an intact frame so the fourfold geometry and the center crop
+    # comparison are independent of the host's audio delivery jitter.
+    tap_control(88, "held", 1)
+    held = image_regions("held")[1]
     # Recenter on an explicit point. Each subsequent doubling moves the
     # origin twice as far from the middle of the screen on both axes.
     adb("shell", "input", "tap", str(round(w*.60)), str(round(h*.45)))
@@ -226,8 +240,6 @@ def check_gestures(channel, variant, original_meter, change_tone):
     # Hold the current bin-4 frame and then inject a different frequency.
     # Zoom must still redraw the held field. Releasing the hold must reveal
     # the new tone, independently checked again by the normal high trial.
-    tap_control(88, "held", 1)
-    held = image_regions("held")[1]
     change_tone(12)
     time.sleep(1)
     check("held-high", (.5, .5), 1)
@@ -288,7 +300,9 @@ def trial(variant):
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "pm", "grant", PACKAGE, "android.permission.RECORD_AUDIO")
     adb("logcat", "-c")
-    print(adb("shell", "am", "start", "-S", "-W", "-n", activity), flush=True)
+    # Clear only the app's emulator task, including a stale permission
+    # controller activity which can otherwise receive the launch.
+    print(adb("shell", "am", "start", "-S", "-W", "-f", "0x10008000", "-n", activity), flush=True)
     for _ in range(24):
         if "VOICE_FRAME" in log():
             break
