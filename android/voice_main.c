@@ -289,6 +289,11 @@ static void draw_voice_levels(struct rgb24 *pixels,
     }
 }
 
+/* On AArch64, ICK emits a sign-extended MOVI byte for gray 244
+ * that the NDK assembler rejects. Limit scalar stores to this overlay. */
+#if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("no-tree-vectorize"), noinline))
+#endif
 static void draw_zoom_controls(struct rgb24 *pixels, float zoom)
 {
     uint32_t bits[32];
