@@ -209,11 +209,19 @@ def trial(variant):
     (OUT / (variant+"-before-grant.log")).write_text(initial)
     assert "VOICE_APP started" in initial and "VOICE_STARTED" not in initial
     assert "VOICE_FRAME" not in initial
+    # The permission controller can outlive the stopped activity, taking
+    # a subsequent launch intent. Dismiss it before restarting the test app.
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(1)
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "pm", "grant", PACKAGE, "android.permission.RECORD_AUDIO")
     adb("logcat", "-c")
-    print(adb("shell", "am", "start", "-W", "-n", activity), flush=True)
-    time.sleep(3)
+    print(adb("shell", "am", "start", "-S", "-W", "-n", activity), flush=True)
+    for _ in range(24):
+        if "VOICE_FRAME" in log():
+            break
+        time.sleep(.5)
     print(log()[-1600:], flush=True)
     assert "VOICE_STARTED" in log()
     if variant == "gpu":

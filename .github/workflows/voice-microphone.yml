@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 15
     env:
       VOICE_VARIANT: ${{ matrix.variant }}
-      VOICE_SOURCE: f171b0c86f9bec82c5550dba1b3c274d2c86e369
+      VOICE_SOURCE: 46f8ec24cd2ce5055448ba30bcfac9d1b24d8b05
       VOICE_VERSION: '11'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          run-id: 49713604166
+          run-id: 49714211281
           name: fourier-audio-x86_64-${{ env.VOICE_SOURCE }}
           github-token: ${{ github.token }}
           path: candidate
