@@ -252,7 +252,7 @@ def check_gestures(channel, variant, original_meter, change_tone):
     press(88)
     # Play reopens AAudio. Allow time to reacquire the mic and drain queued
     # samples before requiring the current tone and first post-hold frame.
-    for _ in range(10):
+    for _ in range(24):
         time.sleep(.6)
         bins, gold = photograph(variant+"-resumed")
         if bins.index(max(bins)) == 11 and max(bins) >= 20 and gold >= 100:
@@ -326,19 +326,35 @@ def trial(variant):
         deadline = time.monotonic() - 0.16
         while tone is not None:
             yield tones[tone]
-            deadline += 1024/48000
+            deadline = max(deadline + 1024/48000, time.monotonic() - .16)
             time.sleep(max(0, deadline-time.monotonic()))
 
     with grpc.insecure_channel("127.0.0.1:8554") as channel:
         grpc.channel_ready_future(channel).result(timeout=10)
         microphone = channel.stream_unary("/android.emulation.control.EmulatorController/injectAudio")
-        injection = microphone.future(blocks(), timeout=120)
+        injection = microphone.future(blocks(), timeout=210)
+        def wait_for_input(bin_number):
+            # The virtual microphone buffers packets, especially while the
+            # app is paused. Start the measurement after the change reaches
+            # AAudio. Still require the expected peak in independent images.
+            previous = len(log().splitlines())
+            start = time.monotonic()
+            while time.monotonic() - start < 25:
+                time.sleep(.4)
+                if injection.done():
+                    injection.result()
+                    raise RuntimeError("Injection stopped before screenshot")
+                records = "\n".join(log().splitlines()[previous:])
+                rms = re.findall(r"input_rms=([0-9.eE+-]+)", records)
+                if rms and (float(rms[-1]) > .05 if bin_number else float(rms[-1]) < .01):
+                    print("Input reached AAudio", bin_number, time.monotonic()-start, flush=True)
+                    time.sleep(.5)
+                    return
+            raise AssertionError(("Timed out waiting for audio", bin_number, records[-500:]))
+
         images, levels, peaks = [], [], []
         for label, tone in (("quiet", 0), ("low", 4), ("high", 12), ("rest", 0)):
-            time.sleep(1)
-            if injection.done():
-                injection.result()
-                raise RuntimeError("Injection stopped before screenshot")
+            wait_for_input(tone)
             before = len(log().splitlines())
             shots = []
             for suffix in ("-first", "", "-last"):
@@ -354,7 +370,7 @@ def trial(variant):
             if label == "low":
                 check_gestures(channel, variant, shots[1], change_tone)
         tone = None
-        injection.result(timeout=8)
+        injection.result(timeout=45)
     assert 0 <= levels[0] < 0.01 and 0 <= levels[3] < 0.01, levels
     assert min(levels[1:3]) > 0.05, levels
     if variant == "cpu":
