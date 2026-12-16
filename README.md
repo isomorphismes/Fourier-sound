@@ -74,6 +74,13 @@ Tap a point to center it and double the magnification. Near an edge
 the view stops at the edge of that rectangle. Use − and + for factors
 of two through 32×. Tap the number or double-tap the field for 1×.
 
+Tap the bottom meter to switch from green (original complex coefficients)
+to blue (strong magnitudes). Blue plots real, positive magnitudes at least
+8% of the windowed RMS and at least 0.0005 in normalized FFT units.
+This deliberately discards phase and weak bins. It is a separate polynomial.
+The bars always measure the original sound. Tap again to restore green.
+Both views work while paused.
+
 Pause stops the microphone and holds the 1,024 samples behind the last
 picture. The plot and both meters use that frame while you navigate.
 Play starts fresh capture. Leaving the app clears the hold.

@@ -13,7 +13,7 @@ struct voice_view {
     float width, height;
     unsigned int contacts;
     float x, y, span;
-    bool tap, waiting, held;
+    bool tap, waiting, held, magnitudes;
     float down_x, down_y, tap_x, tap_y;
     int64_t down_time, tap_time;
 };
@@ -76,11 +76,22 @@ static void voice_move(struct voice_view *v, float x, float y, float span)
                         imaginary - vertical_offset(v, y, zoom));
 }
 
+/* A negative cutoff preserves all original complex coefficients. The
+ * optional magnitude plot uses the RMS of this exact window, even paused. */
+static float magnitude_cutoff(const struct voice_view *v, double framed_rms)
+{
+    return v->magnitudes ? fmaxf(0.0005f, 0.08f * (float)framed_rms) : -1.0f;
+}
+
 /* The outer buttons show the widest view and hold the last displayed sound. */
-static bool press_zoom_control(struct voice_view *v)
+static bool press_voice_control(struct voice_view *v)
 {
     float x = v->down_x * 96.0f ÷ v->width;
     float y = v->down_y * 192.0f ÷ v->height;
+    if (y >= 170 && y < 188) {
+        v->magnitudes = !v->magnitudes;
+        return true;
+    }
     if (y < 12 || y >= 32) return false;
     if (x < 16) place_view(v, 0.03125f, 0.0f, 0.0f);
     else if (x < 32) place_view(v, v->zoom * 0.5f, v->real, v->imaginary);
@@ -152,7 +163,7 @@ static int32_t voice_touch(struct voice_view *v, const AInputEvent *event)
         v->tap = v->waiting = false;
     if (action == AMOTION_EVENT_ACTION_UP) {
         bool tapped = v->tap && now - v->down_time <= 250000000;
-        if (v->tap && press_zoom_control(v)) tapped = false;
+        if (v->tap && press_voice_control(v)) tapped = false;
         if (tapped && v->waiting && now - v->tap_time <= 320000000 &&
             hypotf(x - v->tap_x, y - v->tap_y) <= 2.0f * slop) {
             place_view(v, 1.0f, 0.0f, 0.0f);

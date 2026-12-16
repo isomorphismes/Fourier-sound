@@ -159,9 +159,10 @@ int ALooper_removeFd(ALooper *looper, int fd)
 struct gpu_voice_pipeline { bool ready; };
 static struct gpu_voice_pipeline driver;
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline, float zoom,
-                             float real, float imaginary, bool held)
+                             float real, float imaginary, bool held, float cutoff)
 {
     (void)held;
+    assert(cutoff < 0.0f || cutoff >= 0.0005f);
     assert(pipeline == &driver && driver.ready);
     assert(zoom >= 0.03125f && zoom <= 32.0f);
     assert(fabsf(real) + 0.44f ÷ zoom <= 14.081f);
@@ -347,7 +348,7 @@ static void check_view(struct application *a)
     v->span = 2.0f;
     voice_move(v, 0.0f, 0.0f, 400.0f);
     assert(v->zoom == 32.0f && fabsf(v->real) < 0.44f && fabsf(v->imaginary) < 0.88f);
-    v->span = 400.0f;
+    v->span = 2400.0f;
     voice_move(v, 100.0f, 200.0f, 2.0f);
     assert(v->zoom == 0.03125f && v->real == 0 && v->imaginary == 0);
     place_view(v, 1.0f, 0, 0);
@@ -470,11 +471,16 @@ static void check_response(void)
     tap_at(&a, 240, 360);
     assert(frames == 7U && bin_rows[8] == 10U && peak_pixels == saved_peak);
     assert(a.view.zoom == 2.0f && !a.input);
+    tap_at(&a, 200, 740);
+    assert(a.view.held && a.view.magnitudes && !a.input && frames == 8U);
+    assert(magnitude_cutoff(&a.view, 0.25) == 0.02f);
+    tap_at(&a, 200, 740);
+    assert(!a.view.magnitudes && !a.input && frames == 9U && bin_rows[8] == 10U);
     tap_at(&a, 365, 92);
     assert(!a.view.held && a.input && a.recent_count == 0U);
     memset(queued, 0, sizeof(queued));
     consume(&a);
-    assert(frames == 8U && bin_rows[8] == 0U && peak_pixels == 0U);
+    assert(frames == 10U && bin_rows[8] == 0U && peak_pixels == 0U);
     tap_at(&a, 365, 92);
     command(&app, APP_CMD_PAUSE);
     assert(!a.view.held && !a.has_display && !a.input);

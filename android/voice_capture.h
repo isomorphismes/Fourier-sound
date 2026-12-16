@@ -50,11 +50,13 @@ static int32_t handle_touch(struct android_app *app, AInputEvent *event)
         }
     }
     float zoom = v->zoom, real = v->real, imaginary = v->imaginary;
-    bool was_held = v->held;
+    bool was_held = v->held, was_magnitudes = v->magnitudes;
     int32_t handled = voice_touch(v, event);
     if (was_held != v->held) change_hold(a);
     bool changed = v->zoom != zoom || v->real != real || v->imaginary != imaginary;
-    if (v->held && (!was_held || changed) && !render_voice(a)) {
+    bool mode_changed = was_magnitudes != v->magnitudes;
+    if (mode_changed) LOG("VOICE_MAGNITUDES enabled=%d", (int)v->magnitudes);
+    if (v->held && (!was_held || changed || mode_changed) && !render_voice(a)) {
         release_display(a);
         start_if_ready(a);
     }

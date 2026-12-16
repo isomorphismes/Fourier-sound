@@ -29,9 +29,11 @@ struct gpu_voice_pipeline *gpu_voice_pipeline_create(
 void gpu_voice_pipeline_destroy(struct gpu_voice_pipeline **pipeline);
 
 /* Zoom 1/32 covers the full field and zoom 1 restores the original
- * rectangle. The caller selects the samples. Held selects the play icon. */
+ * rectangle. The caller selects the samples. Held selects the play icon.
+ * A negative cutoff keeps complex coefficients. Otherwise plot magnitudes
+ * at or above the supplied cutoff. Meter heights always use the input. */
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
-    float zoom, float center_real, float center_imaginary, bool held);
+    float zoom, float center_real, float center_imaginary, bool held, float cutoff);
 
 enum gpu_voice_result gpu_voice_pipeline_render(
     struct gpu_voice_pipeline *pipeline,

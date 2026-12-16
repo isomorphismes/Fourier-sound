@@ -183,10 +183,10 @@ static void check_view(struct gpu_voice_pipeline *pipeline)
     unsigned char original[192][96][4], zoomed[192][96][4], reset[192][96][4];
     assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, original);
-    gpu_voice_pipeline_view(pipeline, 8.0f, 0.125f, -0.55f, false);
+    gpu_voice_pipeline_view(pipeline, 8.0f, 0.125f, -0.55f, false, -1.0f);
     assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, zoomed);
-    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false, -1.0f);
     assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 52U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, reset);
     assert(glGetError() == GL_NO_ERROR);
@@ -221,10 +221,10 @@ static void check_overview(struct gpu_voice_pipeline *pipeline)
     struct complex_value spectrum[24] = {{0.0, 0.0}};
     for (size_t i = 1; i < 24U; ++i) spectrum[i].real = 0.0009765625;
     unsigned char live[192][96][4], held[192][96][4];
-    gpu_voice_pipeline_view(pipeline, 0.03125f, 0.0f, 0.0f, false);
+    gpu_voice_pipeline_view(pipeline, 0.03125f, 0.0f, 0.0f, false, -1.0f);
     assert(gpu_voice_pipeline_render_live(pipeline, impulse, COUNT, 42U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, live);
-    gpu_voice_pipeline_view(pipeline, 0.03125f, 0.0f, 0.0f, true);
+    gpu_voice_pipeline_view(pipeline, 0.03125f, 0.0f, 0.0f, true, -1.0f);
     assert(gpu_voice_pipeline_render_live(pipeline, impulse, COUNT, 42U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, held);
     assert(glGetError() == GL_NO_ERROR);
@@ -258,7 +258,46 @@ static void check_overview(struct gpu_voice_pipeline *pipeline)
     }
     assert(compared == 15204U && close * 1000U > 999U * compared);
     printf("PASS GPU 1/32x impulse: %u of %u within two levels per channel\n", close, compared);
-    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false, -1.0f);
+}
+
+/* At the widest view, a very weak bin 23 would dominate bin 4.
+ * In magnitude mode a change in phase and that weak bin should both
+ * disappear, while a pitch change must still change the picture. */
+static void check_magnitudes(struct gpu_voice_pipeline *pipeline)
+{
+    const double step = 6.283185307179586 ÷ COUNT;
+    unsigned char frames[3][192][96][4];
+    gpu_voice_pipeline_view(pipeline, 0.03125f, 0.0f, 0.0f, false, 0.01f);
+    for (unsigned int trial = 0U; trial < 3U; ++trial) {
+        float samples[COUNT];
+        for (size_t n = 0; n < COUNT; ++n) {
+            double angle = step * (double)n;
+            double tone = trial == 0U ? cos(4.0 * angle) :
+                          trial == 1U ? sin(4.0 * angle) : sin(12.0 * angle);
+            samples[n] = (float)(0.5 * tone + (trial == 1U ? 0.005 * sin(23.0 * angle) : 0.0));
+        }
+        assert(fourier_frame_apply_hann_periodic(samples, COUNT));
+        assert(gpu_voice_pipeline_render_live(pipeline, samples, COUNT, 46U) == GPU_VOICE_OK);
+        glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, frames[trial]);
+        assert(glGetError() == GL_NO_ERROR);
+    }
+    assert(frames[0][8][14][2] == 255 && frames[0][8][14][0] == 114);
+    unsigned int stable = 0U, changed = 0U;
+    for (size_t y = 32; y < 160; ++y) {
+        for (size_t x = 0; x < 96; ++x) {
+            int drift = 0, difference = 0;
+            for (size_t c = 0; c < 3; ++c) {
+                drift += abs((int)frames[0][y][x][c] - frames[1][y][x][c]);
+                difference += abs((int)frames[0][y][x][c] - frames[2][y][x][c]);
+            }
+            if (drift <= 3) ++stable;
+            if (difference > 32) ++changed;
+        }
+    }
+    printf("GPU strong magnitudes: %u stable, %u pitch-sensitive of 12288\n", stable, changed);
+    assert(stable > 12200U && changed > 9000U);
+    gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false, -1.0f);
 }
 
 int main(int argc, char **argv)
@@ -288,6 +327,7 @@ int main(int argc, char **argv)
     const float silent[COUNT] = {0};
     check_view(pipeline);
     check_overview(pipeline);
+    check_magnitudes(pipeline);
     assert(gpu_voice_pipeline_render_live(pipeline, silent, COUNT, 93U) == GPU_VOICE_INVALID);
     check_live(pipeline, 0U, 0.0, 0U, 0U);
     check_live(pipeline, 2U, 0.03125, 7U, 19U);

@@ -86,7 +86,8 @@ static bool render_voice(struct application *a)
         return false;
 
     if (!prepare_gpu(a)) return false;
-    gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary, a->view.held);
+    gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary,
+                            a->view.held, magnitude_cutoff(&a->view, framed_rms));
     enum gpu_voice_result result =
         gpu_voice_pipeline_render_live(a->gpu, samples, SAMPLE_COUNT,
                                        voice_peak_width(a->displayed_peak));
