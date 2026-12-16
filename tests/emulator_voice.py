@@ -81,25 +81,15 @@ def touch(*contacts):
     return bytes(event)
 
 
-def disk_radius(x, y):
-    # At 0.4x the live plot spans [-1.1,1.1] by [-2.2,2.2].
-    return math.hypot(2.2*(x/95 - .5), 4.4*(.5 - y/191))
-
-
-def check_disk(frame):
+def check_exterior(frame):
     pixels = frame.convert("RGB").resize((96, 192)).load()
-    # Verify the interior and exterior independently, skipping the blended rim.
-    for y in range(36, 162):
-        for x in range(3, 93):
-            radius = disk_radius(x, y)
-            pixel = pixels[x, y]
-            if radius < .90:
-                assert max(pixel) > 95, (x, y, pixel)
-            if radius > 1.10:
-                assert all(abs(value-33) <= 5 for value in pixel), (x, y, pixel)
+    # The old disk mask always made these corners charcoal.
+    for x in (6, 88):
+        for y in (40, 150):
+            assert max(pixels[x, y]) > 95, (x, y, pixels[x, y])
 
 
-def field_origin(frame, disk=False):
+def field_origin(frame):
     # At bin 4, periodic Hann gives a polynomial proportional to z³(1-z)².
     # The only phase singularity inside the plot is at z=0. Locate its
     # high-contrast neighborhood without relying on the tone's phase.
@@ -108,8 +98,7 @@ def field_origin(frame, disk=False):
         return (math.dist(pixels[x-1, y], pixels[x+1, y]) +
                 math.dist(pixels[x, y-1], pixels[x, y+1]))
     strongest = heapq.nlargest(24, ((contrast(x, y), (x+.5)/96, (y+.5)/192)
-                                    for y in range(36, 162) for x in range(6, 90)
-                                    if not disk or disk_radius(x, y) < .85))
+                                    for y in range(36, 162) for x in range(6, 90)))
     assert strongest[-1][0] > 70, strongest
     return tuple(sum(point[i] for point in strongest)/len(strongest) for i in (1, 2))
 
@@ -139,9 +128,7 @@ def check_gestures(channel, variant, original_meter, change_tone):
                 time.sleep(.35)
         assert max(bins[5:]) < 10, bins
         with Image.open(OUT / (name+".png")) as frame:
-            if zoom == .4:
-                check_disk(frame)
-            position = field_origin(frame, disk=zoom == .4)
+            position = field_origin(frame)
         print(label, "observed origin", position, "expected", expected, flush=True)
         assert math.dist(position, expected) < .055, (position, expected)
         observed = re.findall(r"VOICE_VIEW zoom=([0-9.]+)", log())
@@ -227,15 +214,43 @@ def check_gestures(channel, variant, original_meter, change_tone):
     # comparison are independent of the host's audio delivery jitter.
     tap_control(88, "held", 1)
     held = image_regions("held")[1]
+    # Do not fill the virtual audio queue while AAudio is closed.
+    change_tone(-1)
     # Recenter on an explicit point. Each subsequent doubling moves the
     # origin twice as far from the middle of the screen on both axes.
     adb("shell", "input", "tap", str(round(w*.60)), str(round(h*.45)))
     check("focus", (.30, .60), 2)
     tap_control(72, "focus-four", 4, (.10, .70))
     tap_control(48, "focus-reset", 1)
-    tap_control(8, "disk", .4)
-    tap_control(48, "disk-reset", 1)
-    print("EMULATOR_TESTED", variant, "tap to recenter, double displacement and fit disk")
+    def capture_wide(label, expected_zoom):
+        time.sleep(.5)
+        photograph(variant + "-" + label)
+        observed = re.findall(r"VOICE_VIEW zoom=([0-9.]+)", log())
+        assert abs(float(observed[-1])-expected_zoom) < .00001, observed
+        with Image.open(OUT / (variant+"-"+label+".png")) as frame:
+            check_exterior(frame)
+        return image_regions(label)[1]
+
+    press(8)
+    wide = capture_wide("wide", 1/32)
+    adb("shell", "input", "tap", str(w//2), str(round(h*178/192)))
+    blue = capture_wide("blue", 1/32)
+    with Image.open(OUT / (variant+"-blue.png")) as frame:
+        assert sum(math.dist(p, (114,186,255)) < 10 for p in
+                   frame.convert("RGB").crop((0, int(.89*h), w, int(.96*h))).getdata()) > 120
+    assert difference(wide, blue) > 5
+    press(72)
+    closer = capture_wide("sixteenth", 1/16)
+    check_doubled(blue, closer)
+    press(24)
+    assert difference(blue, capture_wide("back", 1/32)) == 0
+    adb("shell", "input", "tap", str(w//2), str(round(h*178/192)))
+    assert difference(wide, capture_wide("green", 1/32)) == 0
+    adb("shell", "input", "tap", str(round(w*.625)), str(round(h*.4375)))
+    capture_wide("outside", 1/16)
+    assert "center=(3.520" in log() or "center=(3.519" in log()
+    tap_control(48, "wide-reset", 1)
+    print("EMULATOR_TESTED", variant, "1/32x exterior, magnitude toggle, zoom, off-disk focus")
 
     # Hold the current bin-4 frame and then inject a different frequency.
     # Zoom must still redraw the held field. Releasing the hold must reveal
@@ -274,15 +289,15 @@ def trial(variant):
                                     "verify", "--print-certs", str(apk)], text=True)
     assert "de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9" in cert
     print("APK", variant, SOURCE, digest, flush=True)
-    old = Path("previous") / f"fourier-voice-{variant}-x86_64-v11.apk"
-    v11 = {"gpu": "8d5dd7b1ac954ccf22f7f8c0641543b8dc6d0a0961db452acafc353ec9a0767f",
-           "cpu": "b0567481cb863a60475d9d89df3a6eb219c33aceebe529c50d004453afcedc45"}
-    assert hashlib.sha256(old.read_bytes()).hexdigest() == v11[variant]
+    old = Path("previous") / f"fourier-voice-{variant}-x86_64-v12.apk"
+    v12 = {"gpu": "d04e467cb4626e4a75ae04799e83472d5d7496a4fd59a5239ec4a1ec049fd03d",
+           "cpu": "82b85b484ac0f3fa5a1cb102395fa7ef2b15ab3c88e87dbb6dd7108ceda5f69c"}
+    assert hashlib.sha256(old.read_bytes()).hexdigest() == v12[variant]
     assert "Success" in adb("install", str(old))
     assert "Success" in adb("install", "-r", str(apk))
     installed = adb("shell", "pm", "path", PACKAGE).removeprefix("package:")
     assert adb("shell", "sha256sum", installed).split()[0] == digest
-    print("EMULATOR_TESTED", variant, "in-place update v11 to v12", flush=True)
+    print("EMULATOR_TESTED", variant, "in-place update v12 to v13", flush=True)
     adb("logcat", "-c")
     activity = PACKAGE + "/android.app.NativeActivity"
     # This is an isolated, clean emulator. The first launch lacks the grant.
@@ -325,6 +340,10 @@ def trial(variant):
         # unbounded backlog or overwriting previously queued packets.
         deadline = time.monotonic() - 0.16
         while tone is not None:
+            if tone == -1:
+                time.sleep(.05)
+                deadline = time.monotonic()
+                continue
             yield tones[tone]
             deadline = max(deadline + 1024/48000, time.monotonic() - .16)
             time.sleep(max(0, deadline-time.monotonic()))
@@ -355,6 +374,14 @@ def trial(variant):
         images, levels, peaks = [], [], []
         for label, tone in (("quiet", 0), ("low", 4), ("high", 12), ("rest", 0)):
             wait_for_input(tone)
+            if label == "low":
+                photograph(variant + "-opening")
+                with Image.open(OUT / (variant+"-opening.png")) as opening:
+                    check_exterior(opening)
+                    w, h = opening.size
+                adb("shell", "input", "tap", str(w//2), str(round(h*22/192)))
+                time.sleep(.6)
+                assert "VOICE_VIEW zoom=1.000000" in log()
             before = len(log().splitlines())
             shots = []
             for suffix in ("-first", "", "-last"):
@@ -375,7 +402,7 @@ def trial(variant):
     assert min(levels[1:3]) > 0.05, levels
     if variant == "cpu":
         assert 4 in peaks[1] and 12 in peaks[2], peaks
-    assert VERSION == 12
+    assert VERSION == 13
     for shots, expected in zip(images, (0, 4, 12, 0)):
         if expected:
             matches = sum(max(image) >= 20 and image.count(max(image)) == 1 and
