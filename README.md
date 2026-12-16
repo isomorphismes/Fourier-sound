@@ -67,10 +67,12 @@ native window. The separate `android/native_main.c` remains the simpler
 microphone acceptance program. Both are native-only Android applications
 without application DEX; neither is presently libc-free.
 
-In Fourier Voice v12, tap the ring to see the entire unit disk at 0.4×.
-Tap a colored point to center it and double the magnification. Drag to pan,
-pinch around the moving midpoint, or use − and + for steps up to 32×.
-The number and a double-tap both return to the original 1× rectangle.
+Fourier Voice v13 opens at 1/4×. The ring shows the full rectangle
+at 1/32×, with real coordinates from −14.08 to 14.08 and imaginary
+coordinates from −28.16 to 28.16. Drag to pan or pinch to zoom.
+Tap a point to center it and double the magnification. Near an edge
+the view stops at the edge of that rectangle. Use − and + for factors
+of two through 32×. Tap the number or double-tap the field for 1×.
 
 Pause stops the microphone and holds the 1,024 samples behind the last
 picture. The plot and both meters use that frame while you navigate.
@@ -78,8 +80,10 @@ Play starts fresh capture. Leaving the app clears the hold.
 
 The polynomial has zero constant term. Near the origin a term such as
 `c₁z` often dominates. Scaling the coordinates by a positive number leaves
-that term's phase unchanged. Try a point near the rim to see the influence
-of the higher powers. Pixels outside the disk are charcoal.
+that term's phase unchanged. Around the unit circle, several powers
+can contribute at once. Far outside, even a faint high-frequency bin
+can dominate through its high power of z. A louder copy of the same
+samples scales the polynomial and preserves its phase colors.
 
 Florence Nightingale's 1890 recording supplies a deterministic **offline** movie
 example, not proof of microphone or HAL access. The goal is real, physically

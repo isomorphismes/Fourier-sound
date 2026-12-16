@@ -163,8 +163,9 @@ void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline, float zoom,
 {
     (void)held;
     assert(pipeline == &driver && driver.ready);
-    assert(zoom >= 0.4f && zoom <= 32.0f);
-    assert(hypotf(real, imaginary) <= 1.000001f);
+    assert(zoom >= 0.03125f && zoom <= 32.0f);
+    assert(fabsf(real) + 0.44f ÷ zoom <= 14.081f);
+    assert(fabsf(imaginary) + 0.88f ÷ zoom <= 28.161f);
 }
 struct gpu_voice_pipeline *gpu_voice_pipeline_create(ANativeWindow *window,
     size_t count, size_t terms, int width, int height)
@@ -348,7 +349,7 @@ static void check_view(struct application *a)
     assert(v->zoom == 32.0f && fabsf(v->real) < 0.44f && fabsf(v->imaginary) < 0.88f);
     v->span = 400.0f;
     voice_move(v, 100.0f, 200.0f, 2.0f);
-    assert(v->zoom == 0.4f && v->real == 0 && v->imaginary == 0);
+    assert(v->zoom == 0.03125f && v->real == 0 && v->imaginary == 0);
     place_view(v, 1.0f, 0, 0);
     voice_cancel(v);
     v->width = 96;
@@ -371,21 +372,23 @@ static void check_view(struct application *a)
     tap_at(a, 300, 92);
     assert(v->zoom == 4.0f && fabsf(v->real - 0.088f) < 1e-6f);
     tap_at(a, 32, 92);
-    assert(v->zoom == 0.4f && v->real == 0 && v->imaginary == 0);
+    assert(v->zoom == 0.03125f && v->real == 0 && v->imaginary == 0);
     tap_at(a, 200, 160);
-    assert(v->zoom == 0.4f); /* Outside the disk. */
-    tap_at(a, 360, 400);
-    assert(v->zoom == 0.8f && fabsf(v->real - 0.88f) < 1e-6f);
-    for (unsigned int i = 0; i < 6U; ++i) tap_at(a, 300, 92);
-    assert(v->zoom == 32.0f && fabsf(v->real - 0.88f) < 1e-6f);
+    assert(v->zoom == 0.0625f && fabsf(v->imaginary - 14.08f) < 1e-5f);
+    for (unsigned int i = 0; i < 10U; ++i) tap_at(a, 300, 92);
+    assert(v->zoom == 32.0f && fabsf(v->imaginary - 14.08f) < 1e-5f);
+    place_view(v, 32.0f, 99.0f, -99.0f);
+    assert(v->real > 14.0f && v->imaginary < -28.0f);
     tap_at(a, 200, 92);
     tap_at(a, 100, 92);
     assert(v->zoom == 0.5f);
     tap_at(a, 100, 92);
-    assert(v->zoom == 0.4f);
+    assert(v->zoom == 0.25f);
+    for (unsigned int i = 0; i < 4U; ++i) tap_at(a, 100, 92);
+    assert(v->zoom == 0.03125f && v->real == 0 && v->imaginary == 0);
     tap_at(a, 200, 92);
     assert(v->zoom == 1.0f && v->real == 0 && v->imaginary == 0);
-    puts("PASS full disk, tap to inspect a rim detail through 32x and reset");
+    puts("PASS 1/32 overview, inspect an exterior point through 32x and reset");
     puts("PASS zoom buttons and reduced window recovery");
     puts("PASS off-center pinch, pointer handoff, pan, cancel, double-tap reset and bounds");
 }

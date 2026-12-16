@@ -214,15 +214,17 @@ static void check_view(struct gpu_voice_pipeline *pipeline)
     puts("PASS GPU view: off-centre 8x polynomial, fixed meter, byte-exact reset");
 }
 
-static void check_disk(struct gpu_voice_pipeline *pipeline)
+static void check_overview(struct gpu_voice_pipeline *pipeline)
 {
     const float impulse[COUNT] = {1.0f};
-    const unsigned char charcoal[4] = {33, 33, 33, 255};
+    /* Unit impulse gives every nonconstant coefficient exactly 1/1024. */
+    struct complex_value spectrum[24] = {{0.0, 0.0}};
+    for (size_t i = 1; i < 24U; ++i) spectrum[i].real = 0.0009765625;
     unsigned char live[192][96][4], held[192][96][4];
-    gpu_voice_pipeline_view(pipeline, 0.4f, 0.0f, 0.0f, false);
+    gpu_voice_pipeline_view(pipeline, 0.03125f, 0.0f, 0.0f, false);
     assert(gpu_voice_pipeline_render_live(pipeline, impulse, COUNT, 42U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, live);
-    gpu_voice_pipeline_view(pipeline, 0.4f, 0.0f, 0.0f, true);
+    gpu_voice_pipeline_view(pipeline, 0.03125f, 0.0f, 0.0f, true);
     assert(gpu_voice_pipeline_render_live(pipeline, impulse, COUNT, 42U) == GPU_VOICE_OK);
     glReadPixels(0, 0, 96, 192, GL_RGBA, GL_UNSIGNED_BYTE, held);
     assert(glGetError() == GL_NO_ERROR);
@@ -231,25 +233,32 @@ static void check_disk(struct gpu_voice_pipeline *pipeline)
     assert(live[170][3][0] == 244 && live[170][7][0] == 33);
     assert(live[170][85][0] == 244 && live[170][87][0] == 33 && live[170][90][0] == 244);
     assert(held[170][87][0] == 244 && held[173][90][0] == 33);
-    unsigned int disk_pixels = 0U;
+    unsigned int compared = 0U, close = 0U;
     for (unsigned int y = 0U; y < 192U; ++y) {
-        double imaginary = -2.2 + 4.4 * y ÷ 191.0;
+        double imaginary = -28.16 + 56.32 * y ÷ 191.0;
         for (unsigned int x = 0U; x < 96U; ++x) {
-            if (check_controls(live[y][x], x, y, 0.4f, false)) {
-                assert(check_controls(held[y][x], x, y, 0.4f, true));
+            if (check_controls(live[y][x], x, y, 0.03125f, false)) {
+                assert(check_controls(held[y][x], x, y, 0.03125f, true));
                 continue;
             }
             assert(memcmp(live[y][x], held[y][x], 4U) == 0);
             if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) continue;
-            double real = -1.1 + 2.2 * x ÷ 95.0;
-            bool inside = hypot(real, imaginary) <= 1.0;
-            assert((memcmp(live[y][x], charcoal, 4U) != 0) == inside);
-            if (inside) ++disk_pixels;
+            struct complex_value z = {-14.08 + 28.16 * x ÷ 95.0, imaginary};
+            struct complex_value value = fourier_polynomial_value(spectrum, 24U, 24U, z);
+            struct rgb24 expected;
+            assert(wegert_color_complex(value, &expected));
+            int red = abs((int)live[y][x][0] - expected.red);
+            int green = abs((int)live[y][x][1] - expected.green);
+            int blue = abs((int)live[y][x][2] - expected.blue);
+            /* Rounding through a lightness-band seam can shift brightness. */
+            assert(red <= 24 && green <= 24 && blue <= 24);
+            if (red <= 2 && green <= 2 && blue <= 2) ++close;
+            ++compared;
         }
     }
-    assert(disk_pixels == 5896U);
+    assert(compared == 15204U && close * 1000U > 999U * compared);
+    printf("PASS GPU 1/32x impulse: %u of %u within two levels per channel\n", close, compared);
     gpu_voice_pipeline_view(pipeline, 1.0f, 0.0f, 0.0f, false);
-    puts("PASS GPU unit disk and pause/play icons at constant zoom");
 }
 
 int main(int argc, char **argv)
@@ -278,7 +287,7 @@ int main(int argc, char **argv)
     assert(pipeline);
     const float silent[COUNT] = {0};
     check_view(pipeline);
-    check_disk(pipeline);
+    check_overview(pipeline);
     assert(gpu_voice_pipeline_render_live(pipeline, silent, COUNT, 93U) == GPU_VOICE_INVALID);
     check_live(pipeline, 0U, 0.0, 0U, 0U);
     check_live(pipeline, 2U, 0.03125, 7U, 19U);

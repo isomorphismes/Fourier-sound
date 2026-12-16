@@ -197,7 +197,7 @@ static void consume(struct application *a)
 
 void android_main(struct android_app *app)
 {
-    struct application a = {.app = app, .view = {.zoom = 1.0f}};
+    struct application a = {.app = app, .view = {.zoom = 0.25f}};
     app->userData = &a;
     app->onAppCmd = command;
     app->onInputEvent = handle_touch;

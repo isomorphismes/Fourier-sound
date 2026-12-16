@@ -175,7 +175,10 @@ static const char *fragment_source =
     "}\n"
     "vec3 wegertColor(vec2 value) {\n"
     "    float phase = all(equal(value, vec2(0.0))) ? 0.0 : atan(value.y, value.x);\n"
-    "    float magnitude = max(length(value), 1.0e-12);\n"
+    /* Squaring a component of z^23 can overflow even though both
+     * components are finite. Scale before the Euclidean norm. */
+    "    float scale = max(1.0, max(abs(value.x), abs(value.y)));\n"
+    "    float magnitude = max(length(value / scale), 1.0e-12) * scale;\n"
     "    float hueDegrees = 360.0 * fract(phase / TAU);\n"
     "    float modulusBand = fract(log(magnitude) / LOG10);\n"
     "    float lightness = 66.0 + 4.0 * modulusBand\n"
@@ -217,10 +220,6 @@ static const char *fragment_source =
     "    vec2 z = vec2(mix(-uRadius.x, uRadius.x, unit.x),\n"
     "                  mix(-uRadius.y, uRadius.y, unit.y));\n"
     "    z += uCenter;\n"
-    "    if (uPeakWidth >= 0 && dot(z, z) > 1.0) {\n"
-    "        fragmentColor = vec4(vec3(33.0 / 255.0), 1.0);\n"
-    "        return;\n"
-    "    }\n"
     "    fragmentColor = vec4(wegertColor(polynomial(z)), 1.0);\n"
     "}\n";
 
@@ -613,7 +612,7 @@ static enum gpu_voice_result run_fft(
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
     float zoom, float center_real, float center_imaginary, bool held)
 {
-    if (!pipeline || !(zoom >= 0.4f && zoom <= 32.0f)) return;
+    if (!pipeline || !(zoom >= 0.03125f && zoom <= 32.0f)) return;
     if (pipeline->zoom != zoom || pipeline->held != held) {
         voice_control_bits(zoom, held, pipeline->controls);
         pipeline->zoom = zoom;
