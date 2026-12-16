@@ -166,12 +166,14 @@ void gpu_voice_pipeline_stabilize(struct gpu_voice_pipeline *pipeline, bool enab
     (void)enabled;
 }
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline, float zoom,
-                             float real, float imaginary, bool held)
+                             float real, float imaginary, bool held, float cutoff)
 {
     (void)held;
+    assert(cutoff < 0.0f || cutoff >= 0.0005f);
     assert(pipeline == &driver && driver.ready);
-    assert(zoom >= 0.4f && zoom <= 32.0f);
-    assert(hypotf(real, imaginary) <= 1.000001f);
+    assert(zoom >= 0.03125f && zoom <= 32.0f);
+    assert(fabsf(real) + 0.44f ÷ zoom <= 14.081f);
+    assert(fabsf(imaginary) + 0.88f ÷ zoom <= 28.161f);
 }
 struct gpu_voice_pipeline *gpu_voice_pipeline_create(ANativeWindow *window,
     size_t count, size_t terms, int width, int height)
@@ -262,6 +264,20 @@ int ALooper_pollOnce(int timeout_ms, int *fd, int *events, void **data)
         assert(opens == 0U && starts == 0U && frames == 0U);
         permitted = true;
     }
+    if (current == 6U && !finishes) {
+        /* The looper must expose the real handler, and a live redraw must
+         * happen before any more PCM arrives. */
+        assert(current_app->onInputEvent);
+        struct application *a = current_app->userData;
+        assert(a->has_display && frames == 1U);
+        AInputEvent event = {.type = AINPUT_EVENT_TYPE_MOTION, .count = 1U,
+            .x = {300}, .y = {92}, .action = AMOTION_EVENT_ACTION_DOWN};
+        assert(current_app->onInputEvent(current_app, &event));
+        event.action = AMOTION_EVENT_ACTION_UP;
+        event.time = 50000000;
+        assert(current_app->onInputEvent(current_app, &event));
+        assert(a->view.zoom == 0.5f && a->input && frames == 2U);
+    }
     pending_command = commands[current];
     if (pending_command == 0) return INPUT_READY;
     *data = &source;
@@ -293,7 +309,7 @@ static void run_startup(bool coefficient_failure, bool polynomial_failure)
         assert(stops == 0U && closes == 0U);
     } else {
         assert(finishes == 0U);
-        assert(opens == 4U && starts == 4U && frames == 4U);
+        assert(opens == 4U && starts == 4U && frames == 5U);
         assert(stops == opens && closes == opens);
     }
 }
@@ -353,9 +369,9 @@ static void check_view(struct application *a)
     v->span = 2.0f;
     voice_move(v, 0.0f, 0.0f, 400.0f);
     assert(v->zoom == 32.0f && fabsf(v->real) < 0.44f && fabsf(v->imaginary) < 0.88f);
-    v->span = 400.0f;
+    v->span = 2400.0f;
     voice_move(v, 100.0f, 200.0f, 2.0f);
-    assert(v->zoom == 0.4f && v->real == 0 && v->imaginary == 0);
+    assert(v->zoom == 0.03125f && v->real == 0 && v->imaginary == 0);
     place_view(v, 1.0f, 0, 0);
     voice_cancel(v);
     v->width = 96;
@@ -378,21 +394,23 @@ static void check_view(struct application *a)
     tap_at(a, 300, 92);
     assert(v->zoom == 4.0f && fabsf(v->real - 0.088f) < 1e-6f);
     tap_at(a, 32, 92);
-    assert(v->zoom == 0.4f && v->real == 0 && v->imaginary == 0);
+    assert(v->zoom == 0.03125f && v->real == 0 && v->imaginary == 0);
     tap_at(a, 200, 160);
-    assert(v->zoom == 0.4f); /* Outside the disk. */
-    tap_at(a, 360, 400);
-    assert(v->zoom == 0.8f && fabsf(v->real - 0.88f) < 1e-6f);
-    for (unsigned int i = 0; i < 6U; ++i) tap_at(a, 300, 92);
-    assert(v->zoom == 32.0f && fabsf(v->real - 0.88f) < 1e-6f);
+    assert(v->zoom == 0.0625f && fabsf(v->imaginary - 14.08f) < 1e-5f);
+    for (unsigned int i = 0; i < 10U; ++i) tap_at(a, 300, 92);
+    assert(v->zoom == 32.0f && fabsf(v->imaginary - 14.08f) < 1e-5f);
+    place_view(v, 32.0f, 99.0f, -99.0f);
+    assert(v->real > 14.0f && v->imaginary < -28.0f);
     tap_at(a, 200, 92);
     tap_at(a, 100, 92);
     assert(v->zoom == 0.5f);
     tap_at(a, 100, 92);
-    assert(v->zoom == 0.4f);
+    assert(v->zoom == 0.25f);
+    for (unsigned int i = 0; i < 4U; ++i) tap_at(a, 100, 92);
+    assert(v->zoom == 0.03125f && v->real == 0 && v->imaginary == 0);
     tap_at(a, 200, 92);
     assert(v->zoom == 1.0f && v->real == 0 && v->imaginary == 0);
-    puts("PASS full disk, tap to inspect a rim detail through 32x and reset");
+    puts("PASS 1/32 overview, inspect an exterior point through 32x and reset");
     puts("PASS zoom buttons and reduced window recovery");
     puts("PASS off-center pinch, pointer handoff, pan, cancel, double-tap reset and bounds");
 }
@@ -474,11 +492,16 @@ static void check_response(void)
     tap_at(&a, 240, 360);
     assert(frames == 7U && bin_rows[8] == 10U && peak_pixels == saved_peak);
     assert(a.view.zoom == 2.0f && !a.input);
+    tap_at(&a, 200, 740);
+    assert(a.view.held && a.view.magnitudes && !a.input && frames == 8U);
+    assert(magnitude_cutoff(&a.view, 0.25) == 0.02f);
+    tap_at(&a, 200, 740);
+    assert(!a.view.magnitudes && !a.input && frames == 9U && bin_rows[8] == 10U);
     tap_at(&a, 365, 92);
     assert(!a.view.held && a.input && a.recent_count == 0U);
     memset(queued, 0, sizeof(queued));
     consume(&a);
-    assert(frames == 8U && bin_rows[8] == 0U && peak_pixels == 0U);
+    assert(frames == 10U && bin_rows[8] == 0U && peak_pixels == 0U);
     tap_at(&a, 365, 92);
     command(&app, APP_CMD_PAUSE);
     assert(!a.view.held && !a.has_display && !a.input);

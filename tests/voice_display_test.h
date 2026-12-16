@@ -50,7 +50,8 @@ static void compare_display(struct gpu_voice_pipeline *pipeline, const char *nam
     for (int i=0; i<2; ++i) motion[i] /= (double)(windows-1);
     printf("%s mean RGB step raw=%.3f stable=%.3f visible=%u/%zu\n",
            name, motion[0], motion[1], visible, windows);
-    if (!strcmp(name,"noise") || !strcmp(name,"silence")) assert(!visible);
+    if (!strcmp(name,"rumble") || !strcmp(name,"noise") || !strcmp(name,"silence")) assert(!visible);
+    if (!strcmp(name,"noisy-tone")) assert(visible==windows && motion[1]<motion[0]);
     if (!strcmp(name,"tone")) assert(visible==windows && motion[0]>20 && motion[1]<1);
     if (!strcmp(name,"singing")) assert(visible > windows/2 && motion[1]<motion[0]);
     if (!strcmp(name,"220Hz")) assert(visible==windows && motion[1]<1);
@@ -67,16 +68,24 @@ static void check_display(struct gpu_voice_pipeline *pipeline, const char *recor
         stream[n]=((float)(seed>>8) ÷ 8388608.0f - 1.0f) * (n<length/2 ? .003f : .3f);
     }
     compare_display(pipeline,"noise",stream,windows,stride);
+    for (size_t n=0; n<length; ++n) {
+        stream[n]*=n<length/2 ? 10.0f : .1f;
+        stream[n]+=(float)(.12*cos(6.283185307179586*220*n ÷ 48000));
+    }
+    compare_display(pipeline,"noisy-tone",stream,windows,stride);
+    for (size_t n=0; n<length; ++n)
+        stream[n]=(float)(.3*cos(6.283185307179586*45*n ÷ 48000));
+    compare_display(pipeline,"rumble",stream,windows,stride);
     for (size_t n=0; n<length; ++n)
         stream[n]=(float)(.12*cos(6.283185307179586*4*n ÷ COUNT));
     compare_display(pipeline,"tone",stream,windows,stride);
     struct image one, two, restored;
     gpu_voice_pipeline_stabilize(pipeline,false,false,true);
     draw_window(pipeline, stream, true, &one);
-    gpu_voice_pipeline_view(pipeline,2,0,0,true);
+    gpu_voice_pipeline_view(pipeline,2,0,0,true,-1.0f);
     draw_window(pipeline, stream, true, &two);
     assert(field_delta(&one,&two)>3);
-    gpu_voice_pipeline_view(pipeline,1,0,0,false);
+    gpu_voice_pipeline_view(pipeline,1,0,0,false,-1.0f);
     draw_window(pipeline, stream, true, &restored);
     assert(field_delta(&one,&restored)<0.1);
     for (size_t n=0; n<length; ++n)

@@ -87,9 +87,11 @@ static bool render_voice(struct application *a)
         return false;
 
     if (!prepare_gpu(a)) return false;
-    gpu_voice_pipeline_stabilize(a->gpu, !a->view.raw,
-                                 a->redraw, !a->has_display || (!a->redraw && a->view.raw));
-    gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary, a->view.held);
+    bool filtered = !a->view.raw && !a->view.magnitudes;
+    gpu_voice_pipeline_stabilize(a->gpu, filtered, a->redraw,
+                                 !a->has_display || (!a->redraw && !filtered));
+    gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary,
+                            a->view.held, magnitude_cutoff(&a->view, framed_rms));
     enum gpu_voice_result result =
         gpu_voice_pipeline_render_live(a->gpu, samples, SAMPLE_COUNT,
                                        voice_peak_width(a->displayed_peak));
@@ -200,12 +202,12 @@ static void consume(struct application *a)
 
 void android_main(struct android_app *app)
 {
-    struct application a = {.app = app, .view = {.zoom = 1.0f}};
+    struct application a = {.app = app, .view = {.zoom = 0.25f}};
     app->userData = &a;
     app->onAppCmd = command;
     app->onInputEvent = handle_touch;
 
-    LOG("VOICE_APP started path=gpu-resident version=13 display=peak-relative");
+    LOG("VOICE_APP started path=gpu-resident version=14 display=peak-relative");
     while (!app->destroyRequested) {
         struct android_poll_source *source = NULL;
         int ident = ALooper_pollOnce(-1, NULL, NULL, (void **)&source);

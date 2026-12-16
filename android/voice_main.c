@@ -232,7 +232,7 @@ static struct complex_value evaluate_ick_polynomial(const void *state, struct co
 }
 #endif
 
-static bool render_spectral_field(const struct complex_value coefficients[SAMPLE_COUNT],
+static bool render_spectral_field(const struct complex_value coefficients[TERM_COUNT],
                                    const struct voice_view *view,
                                    struct rgb24 pixels[RENDER_PIXELS])
 {
@@ -244,13 +244,13 @@ static bool render_spectral_field(const struct complex_value coefficients[SAMPLE
     }
     struct complex_mapping mapping = {packed_coefficients, evaluate_ick_polynomial};
 #else
-    struct fourier_polynomial polynomial = {coefficients, SAMPLE_COUNT, TERM_COUNT};
+    struct fourier_polynomial polynomial = {coefficients, TERM_COUNT, TERM_COUNT};
     struct complex_mapping mapping = {&polynomial, fourier_polynomial_evaluate};
 #endif
     struct complex_plot_domain domain = {FIELD_X_RADIUS ÷ view->zoom,
         FIELD_Y_RADIUS ÷ view->zoom, RENDER_WIDTH, RENDER_HEIGHT};
     struct complex_value center = {view->real, view->imaginary};
-    return complex_plot_disk_at(mapping, domain, center, pixels, RENDER_PIXELS);
+    return complex_plot_raster_at(mapping, domain, center, pixels, RENDER_PIXELS);
 }
 
 static struct rgb24 meter_color(uint32_t argb)
@@ -263,14 +263,16 @@ static struct rgb24 meter_color(uint32_t argb)
  * amplitude A contributes A/4 to its positive-frequency bin. */
 static void draw_voice_levels(struct rgb24 *pixels,
                               const struct complex_value *coefficients,
-                              unsigned int peak_width)
+                              unsigned int peak_width, bool magnitudes)
 {
     _Static_assert(RENDER_WIDTH == 96U && RENDER_HEIGHT == 192U &&
                    TERM_COUNT == 24U, "live meter geometry");
     const struct rgb24 background = meter_color(CHARCOAL_BACKGROUND);
-    const struct rgb24 spectrum = meter_color(CHARCOAL_SUCCESS);
+    const struct rgb24 spectrum = magnitudes ?
+        (struct rgb24){114, 186, 255} : meter_color(CHARCOAL_SUCCESS);
     const struct rgb24 peak = meter_color(CHARCOAL_WARNING);
-    const struct rgb24 track = meter_color(CHARCOAL_BORDER);
+    const struct rgb24 track = magnitudes ?
+        (struct rgb24){42, 76, 115} : meter_color(CHARCOAL_BORDER);
     for (size_t y = 4U; y <= 21U; ++y) {
         struct rgb24 *row = pixels + (RENDER_HEIGHT - 1U - y) * RENDER_WIDTH;
         for (size_t x = 1U; x <= 94U; ++x) row[x] = background;
@@ -307,6 +309,14 @@ static void draw_zoom_controls(struct rgb24 *pixels, const struct voice_view *vi
         }
 }
 
+static void select_strong_magnitudes(struct complex_value *terms, float cutoff)
+{
+    for (size_t k = 1U; k < TERM_COUNT; ++k) {
+        float amplitude = hypotf((float)terms[k].real, (float)terms[k].imaginary);
+        terms[k] = (struct complex_value){amplitude >= cutoff ? amplitude : 0.0f, 0.0};
+    }
+}
+
 static bool render_voice(struct application *a)
 {
     if (!a->validation_passed) return false;
@@ -317,8 +327,13 @@ static bool render_voice(struct application *a)
     if (frame_number == 1U || frame_number % 20U == 0U)
         log_spectrum(a, coefficients, input_rms, framed_rms, frame_number);
     struct rgb24 pixels[RENDER_PIXELS];
-    if (!render_spectral_field(coefficients, &a->view, pixels)) return false;
-    draw_voice_levels(pixels, coefficients, voice_peak_width(a->displayed_peak));
+    struct complex_value terms[TERM_COUNT];
+    memcpy(terms, coefficients, sizeof(terms));
+    if (a->view.magnitudes)
+        select_strong_magnitudes(terms, magnitude_cutoff(&a->view, framed_rms));
+    if (!render_spectral_field(terms, &a->view, pixels)) return false;
+    draw_voice_levels(pixels, coefficients, voice_peak_width(a->displayed_peak),
+                      a->view.magnitudes);
     draw_zoom_controls(pixels, &a->view);
 
     enum native_window_output_result result = android_window_present_rgb24(
@@ -337,8 +352,8 @@ static bool render_voice(struct application *a)
             1000.0 * (double)SAMPLE_COUNT ÷ (double)a->properties.sample_rate,
             TERM_COUNT, RENDER_WIDTH, RENDER_HEIGHT,
             FIELD_X_RADIUS ÷ a->view.zoom, FIELD_Y_RADIUS ÷ a->view.zoom,
-            fmin(1.0, hypot(fabs(a->view.real) + FIELD_X_RADIUS ÷ a->view.zoom,
-                           fabs(a->view.imaginary) + FIELD_Y_RADIUS ÷ a->view.zoom)));
+            hypot(fabs(a->view.real) + FIELD_X_RADIUS ÷ a->view.zoom,
+                           fabs(a->view.imaginary) + FIELD_Y_RADIUS ÷ a->view.zoom));
     }
     return true;
 }
@@ -385,7 +400,8 @@ static void start_if_ready(struct application *a)
         SAMPLE_COUNT,
         1000.0 * (double)SAMPLE_COUNT ÷ (double)a->properties.sample_rate,
         RENDER_WIDTH, RENDER_HEIGHT, FRAME_INTERVAL_MS, TERM_COUNT,
-        hypot(FIELD_X_RADIUS, FIELD_Y_RADIUS));
+        hypot(fabs(a->view.real) + FIELD_X_RADIUS ÷ a->view.zoom,
+              fabs(a->view.imaginary) + FIELD_Y_RADIUS ÷ a->view.zoom));
 }
 
 static void command(struct android_app *app, int32_t code)
@@ -433,7 +449,7 @@ static void consume(struct application *a)
 
 void android_main(struct android_app *app)
 {
-    struct application a = {.app = app, .view = {.zoom = 1.0f}};
+    struct application a = {.app = app, .view = {.zoom = 0.25f}};
     app->userData = &a;
     app->onAppCmd = command;
     app->onInputEvent = handle_touch;

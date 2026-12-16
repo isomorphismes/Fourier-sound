@@ -66,7 +66,7 @@ VOICE_GPU_PATH fft=compute-shader spectrum=SSBO renderer=fragment-shader spectru
 VOICE_FRAME ... fft=gpu-radix2 ... spectrum_readback=none
 ```
 
-The measured candidates are `fourier-voice-gpu-ABI-v12.apk`, stripped
+The measured candidates are `fourier-voice-gpu-ABI-v13.apk`, stripped
 ARMv7, AArch64 and x86-64 no-DEX packages using the same signing key and package
 name as the earlier Fourier Voice test APK, with version code 12. They share package
 identity with the CPU release; switching variants still requires digest and
