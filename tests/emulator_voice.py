@@ -369,11 +369,23 @@ def trial(variant):
                     print("Input reached AAudio", bin_number, time.monotonic()-start, flush=True)
                     time.sleep(.5)
                     return
-            raise AssertionError(("Timed out waiting for audio", bin_number, records[-500:]))
+            raise TimeoutError(("Timed out waiting for audio", bin_number, records[-500:]))
 
         images, levels, peaks = [], [], []
         for label, tone in (("quiet", 0), ("low", 4), ("high", 12), ("rest", 0)):
-            wait_for_input(tone)
+            try:
+                wait_for_input(tone)
+            except TimeoutError:
+                # Some emulator instances accept the first stream but
+                # supply uninterrupted zeros. Reconnect the external source
+                # once before any gestures. Never retry a rendering failure.
+                if label != "low":
+                    raise
+                print("No first tone received. Reconnecting virtual audio.", flush=True)
+                injection.cancel()
+                time.sleep(1)
+                injection = microphone.future(blocks(), timeout=210)
+                wait_for_input(tone)
             if label == "low":
                 photograph(variant + "-opening")
                 with Image.open(OUT / (variant+"-opening.png")) as opening:
