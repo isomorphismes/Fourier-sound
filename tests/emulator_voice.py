@@ -90,7 +90,7 @@ def field_origin(frame):
         return (math.dist(pixels[x-1, y], pixels[x+1, y]) +
                 math.dist(pixels[x, y-1], pixels[x, y+1]))
     strongest = heapq.nlargest(24, ((contrast(x, y), (x+.5)/96, (y+.5)/192)
-                                    for y in range(20, 162) for x in range(6, 90)))
+                                    for y in range(36, 162) for x in range(6, 90)))
     assert strongest[-1][0] > 70, strongest
     return tuple(sum(point[i] for point in strongest)/len(strongest) for i in (1, 2))
 
@@ -117,6 +117,38 @@ def check_gestures(channel, variant, original_meter):
         assert observed and abs(float(observed[-1])-zoom) <= .04, observed
         assert bins.index(max(bins)) == 3 and max(bins) >= 20
         assert abs(gold-original_meter[1]) <= 5 and gold >= 100
+
+    def tap_control(column, label, zoom):
+        adb("shell", "input", "tap", str(round(w*column/96)), str(round(h*22/192)))
+        check(label, (.5, .5), zoom)
+
+    def image_regions(label):
+        with Image.open(OUT / (variant+"-"+label+".png")) as frame:
+            image = frame.convert("RGB").resize((96, 192))
+            label_pixels = image.crop((32, 14, 64, 30))
+            field_pixels = image.crop((4, 38, 92, 157))
+            return label_pixels, field_pixels
+
+    def difference(a, b):
+        return sum(abs(i-j) for i,j in zip(a.tobytes(), b.tobytes())) / len(a.tobytes())
+
+    tap_control(72, "twice", 2)
+    tap_control(72, "four", 4)
+    tap_control(24, "half", 2)
+    tap_control(48, "home", 1)
+    initial = image_regions("low")
+    twice = image_regions("twice")
+    four = image_regions("four")
+    half = image_regions("half")
+    home = image_regions("home")
+    for region in (0, 1):
+        changes = [difference(a[region], b[region]) for a,b in
+                   ((initial,twice), (twice,four), (twice,half), (initial,home))]
+        print("label" if region == 0 else "field", "mean changes", changes, flush=True)
+        assert min(changes[:2]) > 1.0, changes
+        if region == 0:
+            assert max(changes[2:]) < 1.0, changes
+    print("EMULATOR_TESTED", variant, "single touch 1x 2x 4x 2x 1x", flush=True)
 
     # Spread symmetrically about a point above and to the right of center.
     # That point stays fixed, so the image's origin moves down and left.
@@ -159,15 +191,15 @@ def trial(variant):
                                     "verify", "--print-certs", str(apk)], text=True)
     assert "de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9" in cert
     print("APK", variant, SOURCE, digest, flush=True)
-    old = Path("previous") / f"fourier-voice-{variant}-x86_64-v9.apk"
-    v9 = {"gpu": "9c1ab0306f41f54b4d0f879210d639da7f4da95ee00874b27ee2c745d9c4c94e",
-          "cpu": "1af17a694bc3f5cdfbe4461ad0ea07fafc5cdd521cb35289046ee4027cce67c5"}
-    assert hashlib.sha256(old.read_bytes()).hexdigest() == v9[variant]
+    old = Path("previous") / f"fourier-voice-{variant}-x86_64-v10.apk"
+    v10 = {"gpu": "d0b778a5bb2e4e222b5a2bdf367b4dda7d166f2f874efff1d6942f45057500cf",
+          "cpu": "393487faf5a2dffbcdc6a6f93c2807c524e7a6d73182686c876a2209c7d9743c"}
+    assert hashlib.sha256(old.read_bytes()).hexdigest() == v10[variant]
     assert "Success" in adb("install", str(old))
     assert "Success" in adb("install", "-r", str(apk))
     installed = adb("shell", "pm", "path", PACKAGE).removeprefix("package:")
     assert adb("shell", "sha256sum", installed).split()[0] == digest
-    print("EMULATOR_TESTED", variant, "in-place update v9 to v10", flush=True)
+    print("EMULATOR_TESTED", variant, "in-place update v10 to v11", flush=True)
     adb("logcat", "-c")
     activity = PACKAGE + "/android.app.NativeActivity"
     # This is an isolated, clean emulator. The first launch lacks the grant.
@@ -230,7 +262,7 @@ def trial(variant):
     assert min(levels[1:3]) > 0.05, levels
     if variant == "cpu":
         assert 4 in peaks[1] and 12 in peaks[2], peaks
-    assert VERSION == 10
+    assert VERSION == 11
     for shots, expected in zip(images, (0, 4, 12, 0)):
         if expected:
             matches = sum(max(image) >= 20 and image.count(max(image)) == 1 and
