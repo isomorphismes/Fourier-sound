@@ -233,6 +233,10 @@ static void check_overview(struct gpu_voice_pipeline *pipeline)
     assert(live[170][3][0] == 244 && live[170][7][0] == 33);
     assert(live[170][85][0] == 244 && live[170][87][0] == 33 && live[170][90][0] == 244);
     assert(held[170][87][0] == 244 && held[173][90][0] == 33);
+    /* In 1/32 the slash rises rightwards. Read actual screen pixels,
+     * independently of the glyph table shared with the CPU. */
+    assert(live[173][44][0] == 244 && live[173][40][0] == 33);
+    assert(live[167][40][0] == 244 && live[167][44][0] == 33);
     unsigned int compared = 0U, close = 0U;
     for (unsigned int y = 0U; y < 192U; ++y) {
         double imaginary = -28.16 + 56.32 * y ÷ 191.0;

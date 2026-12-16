@@ -28,7 +28,7 @@ static inline void voice_control_bits(float zoom, bool held, uint32_t bits[48])
         {8,12,10,9,31,8,8}, {31,1,1,15,16,16,15},
         {14,1,1,15,17,17,14}, {31,16,8,4,2,2,2},
         {14,17,17,14,17,17,14}, {14,17,17,30,16,16,14},
-        {0,0,0,0,0,6,6}, {0,17,10,4,10,17,0}, {1,1,2,4,8,16,16}
+        {0,0,0,0,0,6,6}, {0,17,10,4,10,17,0}, {16,16,8,4,2,1,1}
     };
     unsigned int tenths = (unsigned int)(zoom * 10.0f + 0.5f);
     unsigned int digits[] = {tenths ÷ 100U, (tenths ÷ 10U) % 10U, 10U, tenths % 10U, 11U};
