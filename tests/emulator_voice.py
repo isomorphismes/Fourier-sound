@@ -81,7 +81,25 @@ def touch(*contacts):
     return bytes(event)
 
 
-def field_origin(frame):
+def disk_radius(x, y):
+    # At 0.4x the live plot spans [-1.1,1.1] by [-2.2,2.2].
+    return math.hypot(2.2*(x/95 - .5), 4.4*(.5 - y/191))
+
+
+def check_disk(frame):
+    pixels = frame.convert("RGB").resize((96, 192)).load()
+    # Verify the interior and exterior independently, skipping the blended rim.
+    for y in range(36, 162):
+        for x in range(3, 93):
+            radius = disk_radius(x, y)
+            pixel = pixels[x, y]
+            if radius < .90:
+                assert max(pixel) > 95, (x, y, pixel)
+            if radius > 1.10:
+                assert all(abs(value-33) <= 5 for value in pixel), (x, y, pixel)
+
+
+def field_origin(frame, disk=False):
     # At bin 4, periodic Hann gives a polynomial proportional to z³(1-z)².
     # The only phase singularity inside the plot is at z=0. Locate its
     # high-contrast neighborhood without relying on the tone's phase.
@@ -90,12 +108,13 @@ def field_origin(frame):
         return (math.dist(pixels[x-1, y], pixels[x+1, y]) +
                 math.dist(pixels[x, y-1], pixels[x, y+1]))
     strongest = heapq.nlargest(24, ((contrast(x, y), (x+.5)/96, (y+.5)/192)
-                                    for y in range(36, 162) for x in range(6, 90)))
+                                    for y in range(36, 162) for x in range(6, 90)
+                                    if not disk or disk_radius(x, y) < .85))
     assert strongest[-1][0] > 70, strongest
     return tuple(sum(point[i] for point in strongest)/len(strongest) for i in (1, 2))
 
 
-def check_gestures(channel, variant, original_meter):
+def check_gestures(channel, variant, original_meter, change_tone):
     with Image.open(OUT / (variant+"-low.png")) as frame:
         w, h = frame.size
         assert math.dist(field_origin(frame), (.5, .5)) < .04
@@ -110,7 +129,9 @@ def check_gestures(channel, variant, original_meter):
         name = variant+"-"+label
         bins, gold = photograph(name)
         with Image.open(OUT / (name+".png")) as frame:
-            position = field_origin(frame)
+            if zoom == .4:
+                check_disk(frame)
+            position = field_origin(frame, disk=zoom == .4)
         print(label, "observed origin", position, "expected", expected, flush=True)
         assert math.dist(position, expected) < .055, (position, expected)
         observed = re.findall(r"VOICE_VIEW zoom=([0-9.]+)", log())
@@ -118,19 +139,31 @@ def check_gestures(channel, variant, original_meter):
         assert bins.index(max(bins)) == 3 and max(bins) >= 20
         assert abs(gold-original_meter[1]) <= 5 and gold >= 100
 
-    def tap_control(column, label, zoom):
+    def press(column):
         adb("shell", "input", "tap", str(round(w*column/96)), str(round(h*22/192)))
-        check(label, (.5, .5), zoom)
+
+    def tap_control(column, label, zoom, expected=(.5, .5)):
+        press(column)
+        check(label, expected, zoom)
 
     def image_regions(label):
         with Image.open(OUT / (variant+"-"+label+".png")) as frame:
             image = frame.convert("RGB").resize((96, 192))
             label_pixels = image.crop((32, 14, 64, 30))
-            field_pixels = image.crop((4, 38, 92, 157))
+            field_pixels = image.crop((4, 38, 92, 154))
             return label_pixels, field_pixels
 
     def difference(a, b):
         return sum(abs(i-j) for i,j in zip(a.tobytes(), b.tobytes())) / len(a.tobytes())
+
+    def check_doubled(before, after):
+        # The central half of each axis must fill the new view. Neither the
+        # number in the toolbar nor the meter is in this 88 by 116 region.
+        enlarged = before.crop((22, 29, 66, 87)).resize(before.size)
+        error = difference(enlarged, after)
+        unchanged = difference(before, after)
+        print("field errors at 2x and 1x", error, unchanged, flush=True)
+        assert error < .5 * unchanged, (error, unchanged)
 
     tap_control(72, "twice", 2)
     tap_control(72, "four", 4)
@@ -141,6 +174,8 @@ def check_gestures(channel, variant, original_meter):
     four = image_regions("four")
     half = image_regions("half")
     home = image_regions("home")
+    check_doubled(initial[1], twice[1])
+    check_doubled(twice[1], four[1])
     for region in (0, 1):
         changes = [difference(a[region], b[region]) for a,b in
                    ((initial,twice), (twice,four), (twice,half), (initial,home))]
@@ -178,6 +213,42 @@ def check_gestures(channel, variant, original_meter):
     check("reset", (.5, .5), 1)
     print("EMULATOR_TESTED", variant, "off-center pinch, pan, double-tap reset and fixed meter")
 
+    # Recenter on an explicit point. Each subsequent doubling moves the
+    # origin twice as far from the middle of the screen on both axes.
+    adb("shell", "input", "tap", str(round(w*.60)), str(round(h*.45)))
+    check("focus", (.30, .60), 2)
+    tap_control(72, "focus-four", 4, (.10, .70))
+    tap_control(48, "focus-reset", 1)
+    tap_control(8, "disk", .4)
+    tap_control(48, "disk-reset", 1)
+    print("EMULATOR_TESTED", variant, "tap to recenter, double displacement and fit disk")
+
+    # Hold the current bin-4 frame and then inject a different frequency.
+    # Zoom must still redraw the held field. Releasing the hold must reveal
+    # the new tone, independently checked again by the normal high trial.
+    tap_control(88, "held", 1)
+    held = image_regions("held")[1]
+    change_tone(12)
+    time.sleep(1)
+    check("held-high", (.5, .5), 1)
+    assert difference(held, image_regions("held-high")[1]) == 0
+    tap_control(72, "held-zoom", 2)
+    check_doubled(held, image_regions("held-zoom")[1])
+    tap_control(48, "held-reset", 1)
+    assert difference(held, image_regions("held-reset")[1]) == 0
+    starts = log().count("VOICE_STARTED")
+    press(88)
+    # Play reopens AAudio. Allow time to reacquire the mic and drain queued
+    # samples before requiring the current tone and first post-hold frame.
+    for _ in range(10):
+        time.sleep(.6)
+        bins, gold = photograph(variant+"-resumed")
+        if bins.index(max(bins)) == 11 and max(bins) >= 20 and gold >= 100:
+            break
+    assert log().count("VOICE_STARTED") > starts
+    assert bins.index(max(bins)) == 11 and max(bins) >= 20 and gold >= 100, (bins, gold)
+    print("EMULATOR_TESTED", variant, "held bin 4 while injecting bin 12, zoom, reset and resume")
+
 
 def trial(variant):
     stem = Path("candidate") / f"fourier-voice-{variant}-x86_64-v{VERSION}"
@@ -191,15 +262,15 @@ def trial(variant):
                                     "verify", "--print-certs", str(apk)], text=True)
     assert "de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9" in cert
     print("APK", variant, SOURCE, digest, flush=True)
-    old = Path("previous") / f"fourier-voice-{variant}-x86_64-v10.apk"
-    v10 = {"gpu": "d0b778a5bb2e4e222b5a2bdf367b4dda7d166f2f874efff1d6942f45057500cf",
-          "cpu": "393487faf5a2dffbcdc6a6f93c2807c524e7a6d73182686c876a2209c7d9743c"}
-    assert hashlib.sha256(old.read_bytes()).hexdigest() == v10[variant]
+    old = Path("previous") / f"fourier-voice-{variant}-x86_64-v11.apk"
+    v11 = {"gpu": "8d5dd7b1ac954ccf22f7f8c0641543b8dc6d0a0961db452acafc353ec9a0767f",
+           "cpu": "b0567481cb863a60475d9d89df3a6eb219c33aceebe529c50d004453afcedc45"}
+    assert hashlib.sha256(old.read_bytes()).hexdigest() == v11[variant]
     assert "Success" in adb("install", str(old))
     assert "Success" in adb("install", "-r", str(apk))
     installed = adb("shell", "pm", "path", PACKAGE).removeprefix("package:")
     assert adb("shell", "sha256sum", installed).split()[0] == digest
-    print("EMULATOR_TESTED", variant, "in-place update v10 to v11", flush=True)
+    print("EMULATOR_TESTED", variant, "in-place update v11 to v12", flush=True)
     adb("logcat", "-c")
     activity = PACKAGE + "/android.app.NativeActivity"
     # This is an isolated, clean emulator. The first launch lacks the grant.
@@ -231,6 +302,10 @@ def trial(variant):
     # the stream, as reconnecting would introduce spurious discontinuities.
     tones = {k: packet(k) for k in (0, 4, 12)}
     tone = 0
+    def change_tone(bin_number):
+        nonlocal tone
+        tone = bin_number
+
     def blocks():
         # Keep a short lead to absorb scheduler jitter without building an
         # unbounded backlog or overwriting previously queued packets.
@@ -243,7 +318,7 @@ def trial(variant):
     with grpc.insecure_channel("127.0.0.1:8554") as channel:
         grpc.channel_ready_future(channel).result(timeout=10)
         microphone = channel.stream_unary("/android.emulation.control.EmulatorController/injectAudio")
-        injection = microphone.future(blocks(), timeout=80)
+        injection = microphone.future(blocks(), timeout=120)
         images, levels, peaks = [], [], []
         for label, tone in (("quiet", 0), ("low", 4), ("high", 12), ("rest", 0)):
             time.sleep(1)
@@ -263,14 +338,14 @@ def trial(variant):
             print(label, "frames", records.count("VOICE_FRAME"), "maximum RMS", levels[-1],
                   "strongest bins", peaks[-1], flush=True)
             if label == "low":
-                check_gestures(channel, variant, shots[1])
+                check_gestures(channel, variant, shots[1], change_tone)
         tone = None
         injection.result(timeout=8)
     assert 0 <= levels[0] < 0.01 and 0 <= levels[3] < 0.01, levels
     assert min(levels[1:3]) > 0.05, levels
     if variant == "cpu":
         assert 4 in peaks[1] and 12 in peaks[2], peaks
-    assert VERSION == 11
+    assert VERSION == 12
     for shots, expected in zip(images, (0, 4, 12, 0)):
         if expected:
             matches = sum(max(image) >= 20 and image.count(max(image)) == 1 and
