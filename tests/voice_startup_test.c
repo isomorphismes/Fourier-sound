@@ -158,8 +158,10 @@ int ALooper_removeFd(ALooper *looper, int fd)
  * separately exercises the actual shader and inspects every live pixel. */
 struct gpu_voice_pipeline { bool ready; };
 static struct gpu_voice_pipeline driver;
-void gpu_voice_pipeline_stabilize(struct gpu_voice_pipeline *pipeline, bool enabled)
+void gpu_voice_pipeline_stabilize(struct gpu_voice_pipeline *pipeline, bool enabled,
+                                  bool redraw, bool reset)
 {
+    (void)redraw; (void)reset;
     assert(pipeline == &driver && driver.ready);
     (void)enabled;
 }

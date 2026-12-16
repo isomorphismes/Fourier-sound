@@ -28,7 +28,9 @@ struct gpu_voice_pipeline {
     GLuint init_program;
     GLuint stage_program, display_program;
     GLint render_stable;
-    bool stabilize;
+    bool stabilize, redraw, history;
+    GLuint display_buffer;
+    GLint previous;
     GLuint render_program;
     GLint init_count;
     GLint init_bits;
@@ -338,6 +340,7 @@ static bool locate_uniforms(struct gpu_voice_pipeline *pipeline)
         glGetUniformLocation(pipeline->stage_program, "uLength");
     pipeline->stage_scale =
         glGetUniformLocation(pipeline->stage_program, "uScale");
+    pipeline->previous = glGetUniformLocation(pipeline->display_program, "previous");
     pipeline->render_stable = glGetUniformLocation(pipeline->render_program, "uStable");
     pipeline->render_terms =
         glGetUniformLocation(pipeline->render_program, "uTermCount");
@@ -351,7 +354,7 @@ static bool locate_uniforms(struct gpu_voice_pipeline *pipeline)
     pipeline->render_peak_width =
         glGetUniformLocation(pipeline->render_program, "uPeakWidth");
 
-    return pipeline->render_stable >= 0 && pipeline->init_count >= 0 &&
+    return pipeline->previous >= 0 && pipeline->render_stable >= 0 && pipeline->init_count >= 0 &&
            pipeline->init_bits >= 0 &&
            pipeline->stage_length >= 0 &&
            pipeline->stage_scale >= 0 &&
@@ -483,6 +486,9 @@ static bool initialize_gl(struct gpu_voice_pipeline *pipeline)
         (GLsizeiptr)(pipeline->sample_count * sizeof(float)),
         NULL, GL_DYNAMIC_DRAW);
 
+    glGenBuffers(1, &pipeline->display_buffer);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, pipeline->display_buffer);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, 48 * 2 * sizeof(float), NULL, GL_DYNAMIC_DRAW);
     glGenBuffers(2, pipeline->spectrum);
     for (size_t index = 0U; index < 2U; ++index) {
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, pipeline->spectrum[index]);
@@ -552,6 +558,7 @@ void gpu_voice_pipeline_destroy(struct gpu_voice_pipeline **pipeline_pointer)
         (void)eglMakeCurrent(pipeline->display, pipeline->surface,
                              pipeline->surface, pipeline->context);
 
+    if (pipeline->display_buffer) glDeleteBuffers(1, &pipeline->display_buffer);
     if (pipeline->sample_buffer) glDeleteBuffers(1, &pipeline->sample_buffer);
     if (pipeline->spectrum[0] || pipeline->spectrum[1])
         glDeleteBuffers(2, pipeline->spectrum);
@@ -640,16 +647,22 @@ void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
     pipeline->center_imaginary ← center_imaginary;
 }
 
-void gpu_voice_pipeline_stabilize(struct gpu_voice_pipeline *pipeline, bool enabled)
+void gpu_voice_pipeline_stabilize(struct gpu_voice_pipeline *pipeline, bool enabled,
+                                  bool redraw, bool reset)
 {
     pipeline->stabilize = enabled;
+    pipeline->redraw = redraw;
+    if (reset) pipeline->history = false;
 }
 
 static void prepare_voice_display(struct gpu_voice_pipeline *pipeline)
 {
+    if (pipeline->redraw && pipeline->history) return;
     glUseProgram(pipeline->display_program);
+    glUniform1i(pipeline->previous, pipeline->history ? 1 : 0);
+    pipeline->history = true;
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0U, pipeline->spectrum[0]);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1U, pipeline->spectrum[1]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1U, pipeline->display_buffer);
     glDispatchCompute(1U, 1U, 1U);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
 }
@@ -667,10 +680,11 @@ static enum gpu_voice_result render(
     if (result != GPU_VOICE_OK) return result;
 
     bool stable = pipeline->stabilize && peak_width >= 0 && sample_count == 1024U;
-    if (stable) prepare_voice_display(pipeline);
+    if (peak_width >= 0 && sample_count == 1024U && (stable || pipeline->redraw))
+        prepare_voice_display(pipeline);
     glUseProgram(pipeline->render_program);
     glUniform1i(pipeline->render_stable, stable ? 1 : 0);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0U, pipeline->spectrum[stable ? 1 : 0]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0U, stable ? pipeline->display_buffer : pipeline->spectrum[0]);
     glUniform1ui(pipeline->render_terms, (GLuint)pipeline->term_count);
     glUniform2f(pipeline->render_radius, pipeline->radius_x, pipeline->radius_y);
     glUniform2f(pipeline->render_center, pipeline->center_real, pipeline->center_imaginary);

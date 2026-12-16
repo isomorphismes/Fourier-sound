@@ -34,6 +34,18 @@ static void change_hold(struct application *a)
     }
 }
 
+static bool redraw_display(struct application *a)
+{
+#ifdef VOICE_STABLE_DISPLAY
+    a->redraw = true;
+    bool ok = render_voice(a);
+    a->redraw = false;
+    return ok;
+#else
+    return render_voice(a);
+#endif
+}
+
 static int32_t handle_touch(struct android_app *app, AInputEvent *event)
 {
     struct application *a = app->userData;
@@ -56,7 +68,7 @@ static int32_t handle_touch(struct android_app *app, AInputEvent *event)
     bool changed = v->zoom != zoom || v->real != real || v->imaginary != imaginary;
     /* Redraw immediately even between audio callbacks. */
     if (a->has_display && (changed || was_raw != v->raw || (v->held && !was_held))
-        && !render_voice(a)) {
+        && !redraw_display(a)) {
         release_display(a);
         start_if_ready(a);
     }
@@ -151,6 +163,7 @@ static void consume_capture(struct application *a)
         if (dropped != a->dropped) {
             LOG("VOICE_DISCONTINUITY dropped=%u", dropped);
             a->dropped = dropped;
+            a->has_display = false;
             a->recent_count ← 0U;
             a->peak ← 0.0f;
         }

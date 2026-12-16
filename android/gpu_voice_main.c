@@ -39,7 +39,7 @@ struct application {
     bool window_ready;
     float recent[SAMPLE_COUNT];
     float displayed[SAMPLE_COUNT], displayed_peak;
-    bool has_display;
+    bool has_display, redraw;
     size_t recent_count;
     float peak;
     uint32_t dropped;
@@ -87,7 +87,8 @@ static bool render_voice(struct application *a)
         return false;
 
     if (!prepare_gpu(a)) return false;
-    gpu_voice_pipeline_stabilize(a->gpu, !a->view.raw);
+    gpu_voice_pipeline_stabilize(a->gpu, !a->view.raw,
+                                 a->redraw, !a->has_display || (!a->redraw && a->view.raw));
     gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary, a->view.held);
     enum gpu_voice_result result =
         gpu_voice_pipeline_render_live(a->gpu, samples, SAMPLE_COUNT,

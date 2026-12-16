@@ -252,6 +252,7 @@ static void check_disk(struct gpu_voice_pipeline *pipeline)
     puts("PASS GPU unit disk and pause/play icons at constant zoom");
 }
 
+#include "voice_display_test.h"
 int main(int argc, char **argv)
 {
     assert(argc == 1 || argc == 2);
@@ -277,6 +278,7 @@ int main(int argc, char **argv)
     pipeline = gpu_voice_pipeline_create(NULL, COUNT, 24U, 96, 192);
     assert(pipeline);
     const float silent[COUNT] = {0};
+    check_display(pipeline, getenv("VOICE_SINGING_F32"));
     check_view(pipeline);
     check_disk(pipeline);
     assert(gpu_voice_pipeline_render_live(pipeline, silent, COUNT, 93U) == GPU_VOICE_INVALID);
