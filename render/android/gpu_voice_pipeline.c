@@ -1,5 +1,6 @@
 #include "gpu_voice_pipeline.h"
 #include "voice_controls.h"
+#include "voice_display.h"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -25,7 +26,9 @@ struct gpu_voice_pipeline {
     GLuint sample_buffer;
     GLuint spectrum[2];
     GLuint init_program;
-    GLuint stage_program;
+    GLuint stage_program, display_program;
+    GLint render_stable;
+    bool stabilize;
     GLuint render_program;
     GLint init_count;
     GLint init_bits;
@@ -121,107 +124,115 @@ static const char *fragment_source =
     "precision highp float;\n"
     "precision highp int;\n"
     "layout(std430, binding = 0) readonly buffer Spectrum {\n"
-    "    vec2 coefficients[];\n"
+    "vec2 coefficients[];\n"
     "};\n"
     "uniform uint uTermCount;\n"
     "uniform vec2 uRadius;\n"
     "uniform vec2 uCenter;\n"
     "uniform vec2 uSize;\n"
     "uniform highp uvec3 uControls[16];\n"
+    "uniform bool uStable;\n"
     "uniform int uPeakWidth;\n"
     "in vec2 vUv;\n"
     "layout(location = 0) out vec4 fragmentColor;\n"
     "const float TAU = 6.28318530717958647692;\n"
     "const float LOG10 = 2.30258509299404568402;\n"
     "vec2 complexMultiply(vec2 a, vec2 b) {\n"
-    "    return vec2(a.x * b.x - a.y * b.y,\n"
-    "                a.x * b.y + a.y * b.x);\n"
+    "return vec2(a.x * b.x - a.y * b.y,\n"
+    "            a.x * b.y + a.y * b.x);\n"
     "}\n"
     "vec2 polynomial(vec2 z) {\n"
-    "    vec2 value = vec2(0.0);\n"
-    "    for (uint remaining = uTermCount; remaining > 0u; --remaining) {\n"
-    "        uint k = remaining - 1u;\n"
-    "        vec2 coefficient = k == 0u ? vec2(0.0) : coefficients[k];\n"
-    "        value = complexMultiply(value, z) + coefficient;\n"
-    "    }\n"
-    "    return value;\n"
+    "vec2 value = vec2(0.0);\n"
+    "for (uint remaining = uTermCount; remaining > 0u; --remaining) {\n"
+    "    uint k = remaining - 1u;\n"
+    "    vec2 coefficient = k == 0u ? vec2(0.0) : coefficients[k];\n"
+    "    value = complexMultiply(value, z) + coefficient;\n"
+    "}\n"
+    "return value;\n"
     "}\n"
     "float srgbComponent(float linearValue) {\n"
-    "    float value = max(linearValue, 0.0);\n"
-    "    if (value <= 0.0031308) return 12.92 * value;\n"
-    "    return 1.055 * pow(value, 1.0 / 2.4) - 0.055;\n"
+    "float value = max(linearValue, 0.0);\n"
+    "if (value <= 0.0031308) return 12.92 * value;\n"
+    "return 1.055 * pow(value, 1.0 / 2.4) - 0.055;\n"
     "}\n"
     "vec3 hclToSrgb(float hueDegrees, float chroma, float lightness) {\n"
-    "    const float whiteUPrime = 0.19783982482140777;\n"
-    "    const float whiteVPrime = 0.46833630293240974;\n"
-    "    float hue = radians(hueDegrees);\n"
-    "    float uStar = chroma * cos(hue);\n"
-    "    float vStar = chroma * sin(hue);\n"
-    "    float y = lightness > 8.0\n"
-    "        ? pow((lightness + 16.0) / 116.0, 3.0)\n"
-    "        : lightness / 903.2962962962963;\n"
-    "    float uPrime = uStar / (13.0 * lightness) + whiteUPrime;\n"
-    "    float vPrime = vStar / (13.0 * lightness) + whiteVPrime;\n"
-    "    float x = (9.0 * y * uPrime) / (4.0 * vPrime);\n"
-    "    float z = y * (12.0 - 3.0 * uPrime - 20.0 * vPrime) /\n"
-    "              (4.0 * vPrime);\n"
-    "    vec3 linearRgb = vec3(\n"
-    "         3.2404542 * x - 1.5371385 * y - 0.4985314 * z,\n"
-    "        -0.9692660 * x + 1.8760108 * y + 0.0415560 * z,\n"
-    "         0.0556434 * x - 0.2040259 * y + 1.0572252 * z);\n"
-    "    return clamp(vec3(srgbComponent(linearRgb.r),\n"
-    "                      srgbComponent(linearRgb.g),\n"
-    "                      srgbComponent(linearRgb.b)), 0.0, 1.0);\n"
+    "const float whiteUPrime = 0.19783982482140777;\n"
+    "const float whiteVPrime = 0.46833630293240974;\n"
+    "float hue = radians(hueDegrees);\n"
+    "float uStar = chroma * cos(hue);\n"
+    "float vStar = chroma * sin(hue);\n"
+    "float y = lightness > 8.0\n"
+    "    ? pow((lightness + 16.0) / 116.0, 3.0)\n"
+    "    : lightness / 903.2962962962963;\n"
+    "float uPrime = uStar / (13.0 * lightness) + whiteUPrime;\n"
+    "float vPrime = vStar / (13.0 * lightness) + whiteVPrime;\n"
+    "float x = (9.0 * y * uPrime) / (4.0 * vPrime);\n"
+    "float z = y * (12.0 - 3.0 * uPrime - 20.0 * vPrime) /\n"
+    "          (4.0 * vPrime);\n"
+    "vec3 linearRgb = vec3(\n"
+    "     3.2404542 * x - 1.5371385 * y - 0.4985314 * z,\n"
+    "    -0.9692660 * x + 1.8760108 * y + 0.0415560 * z,\n"
+    "     0.0556434 * x - 0.2040259 * y + 1.0572252 * z);\n"
+    "return clamp(vec3(srgbComponent(linearRgb.r),\n"
+    "                  srgbComponent(linearRgb.g),\n"
+    "                  srgbComponent(linearRgb.b)), 0.0, 1.0);\n"
     "}\n"
     "vec3 wegertColor(vec2 value) {\n"
-    "    float phase = all(equal(value, vec2(0.0))) ? 0.0 : atan(value.y, value.x);\n"
-    "    float magnitude = max(length(value), 1.0e-12);\n"
-    "    float hueDegrees = 360.0 * fract(phase / TAU);\n"
-    "    float modulusBand = fract(log(magnitude) / LOG10);\n"
-    "    float lightness = 66.0 + 4.0 * modulusBand\n"
-    "        + 3.0 * fract(hueDegrees / 100.0);\n"
-    "    return hclToSrgb(hueDegrees, 45.0, lightness);\n"
+    "float phase = all(equal(value, vec2(0.0))) ? 0.0 : atan(value.y, value.x);\n"
+    "float magnitude = max(length(value), 1.0e-12);\n"
+    "float hueDegrees = 360.0 * fract(phase / TAU);\n"
+    "float modulusBand = fract(log(magnitude) / LOG10);\n"
+    "float lightness = 66.0 + 4.0 * modulusBand\n"
+    "    + 3.0 * fract(hueDegrees / 100.0);\n"
+    "return hclToSrgb(hueDegrees, 45.0, lightness);\n"
     "}\n"
     /* A bin-centred cosine of amplitude A contributes A/4 to its positive
      * bin after periodic Hann and normalized FFT. Each doubling adds a row. */
     "vec3 liveMeter(int x, int y) {\n"
-    "    int column = x - 2;\n"
-    "    if (column >= 0 && column < 92) {\n"
-    "        if (y == 5 || y == 6)\n"
-    "            return column < uPeakWidth ? vec3(232,203,139) : vec3(69);\n"
-    "        if (y >= 8 && y <= 19 && column % 4 < 3) {\n"
-    "            int bin = 1 + column / 4;\n"
-    "            float level = max(4.0 * length(coefficients[bin]), 1.0 / 4096.0);\n"
-    "            float height = clamp(floor(12.5 + log2(level)), 0.0, 12.0);\n"
-    "            if (float(y - 8) < height) return vec3(168,213,186);\n"
-    "        }\n"
+    "int column = x - 2;\n"
+    "if (column >= 0 && column < 92) {\n"
+    "    if (y == 5 || y == 6)\n"
+    "        return column < uPeakWidth ? vec3(232,203,139) : vec3(69);\n"
+    "    if (y >= 8 && y <= 19 && column % 4 < 3) {\n"
+    "        int bin = 1 + column / 4;\n"
+    "        float level = max(4.0 * length(coefficients[uStable ? bin+24 : bin]), 1.0 / 4096.0);\n"
+    "        float height = clamp(floor(12.5 + log2(level)), 0.0, 12.0);\n"
+    "        if (float(y - 8) < height) return vec3(168,213,186);\n"
     "    }\n"
-    "    return vec3(33);\n"
+    "}\n"
+    "return vec3(33);\n"
     "}\n"
     "void main() {\n"
-    "    ivec2 p = ivec2(floor(gl_FragCoord.xy));\n"
-    "    if (uPeakWidth >= 0 && p.x >= 1 && p.x <= 94 && p.y >= 4 && p.y <= 21) {\n"
-    "        fragmentColor = vec4(liveMeter(p.x, p.y) / 255.0, 1.0);\n"
-    "        return;\n"
-    "    }\n"
-    "    int x = p.x, y = 177 - p.y;\n"
-    "    if (uPeakWidth >= 0 && y >= 0 && y < 16) {\n"
-    "        uint word = uControls[y][x / 32];\n"
-    "        bool ink = (word & (1u << uint(x % 32))) != 0u;\n"
-    "        bool stepButton = (x >= 16 && x < 32) || (x >= 64 && x < 80);\n"
-    "        float gray = ink ? 244.0 : (stepButton ? 56.0 : 33.0);\n"
-    "        fragmentColor = vec4(vec3(gray / 255.0), 1.0);\n"
-    "        return;\n"
-    "    }\n"
-    "    vec2 unit = (gl_FragCoord.xy - vec2(0.5)) / (uSize - vec2(1.0));\n"
-    "    vec2 z = vec2(mix(-uRadius.x, uRadius.x, unit.x),\n"
-    "                  mix(-uRadius.y, uRadius.y, unit.y));\n"
-    "    z += uCenter;\n"
-    "    if (uPeakWidth >= 0 && dot(z, z) > 1.0) {\n"
-    "        fragmentColor = vec4(vec3(33.0 / 255.0), 1.0);\n"
-    "        return;\n"
-    "    }\n"
-    "    fragmentColor = vec4(wegertColor(polynomial(z)), 1.0);\n"
+    "ivec2 p = ivec2(floor(gl_FragCoord.xy));\n"
+    "if (uPeakWidth >= 0 && p.x >= 1 && p.x <= 94 && p.y >= 4 && p.y <= 21) {\n"
+    "    fragmentColor = vec4(liveMeter(p.x, p.y) / 255.0, 1.0);\n"
+    "    return;\n"
+    "}\n"
+    "int x = p.x, y = 177 - p.y;\n"
+    "if (uPeakWidth >= 0 && y >= 0 && y < 16) {\n"
+    "    uint word = uControls[y][x / 32];\n"
+    "    bool ink = (word & (1u << uint(x % 32))) != 0u;\n"
+    "    bool stepButton = (x >= 16 && x < 32) || (x >= 64 && x < 80);\n"
+    "    float gray = ink ? 244.0 : (stepButton ? 56.0 : 33.0);\n"
+    "    fragmentColor = vec4(vec3(gray / 255.0), 1.0);\n"
+    "    return;\n"
+    "}\n"
+    "vec2 unit = (gl_FragCoord.xy - vec2(0.5)) / (uSize - vec2(1.0));\n"
+    "vec2 z = vec2(mix(-uRadius.x, uRadius.x, unit.x),\n"
+    "              mix(-uRadius.y, uRadius.y, unit.y));\n"
+    "z += uCenter;\n"
+    "if (uPeakWidth >= 0 && dot(z, z) > 1.0) {\n"
+    "    fragmentColor = vec4(vec3(33.0 / 255.0), 1.0);\n"
+    "    return;\n"
+    "}\n"
+    "vec3 color = wegertColor(polynomial(z));\n"
+    "if (uStable) {\n"
+    "    float r = length(z);\n"
+    "    float ring = abs(r - 0.125 * floor(8.0*r + 0.5));\n"
+    "    float guide = ring < uRadius.x/48.0 ? 61.0 : 33.0;\n"
+    "    color = mix(vec3(guide/255.0),color,coefficients[0].x);\n"
+    "}\n"
+    "fragmentColor = vec4(color, 1.0);\n"
     "}\n";
 
 static bool power_of_two(size_t value)
@@ -327,6 +338,7 @@ static bool locate_uniforms(struct gpu_voice_pipeline *pipeline)
         glGetUniformLocation(pipeline->stage_program, "uLength");
     pipeline->stage_scale =
         glGetUniformLocation(pipeline->stage_program, "uScale");
+    pipeline->render_stable = glGetUniformLocation(pipeline->render_program, "uStable");
     pipeline->render_terms =
         glGetUniformLocation(pipeline->render_program, "uTermCount");
     pipeline->render_radius =
@@ -339,7 +351,7 @@ static bool locate_uniforms(struct gpu_voice_pipeline *pipeline)
     pipeline->render_peak_width =
         glGetUniformLocation(pipeline->render_program, "uPeakWidth");
 
-    return pipeline->init_count >= 0 &&
+    return pipeline->render_stable >= 0 && pipeline->init_count >= 0 &&
            pipeline->init_bits >= 0 &&
            pipeline->stage_length >= 0 &&
            pipeline->stage_scale >= 0 &&
@@ -451,6 +463,8 @@ static bool initialize_gl(struct gpu_voice_pipeline *pipeline)
 {
     pipeline->init_program = build_compute_program(init_compute_source);
     pipeline->stage_program = build_compute_program(stage_compute_source);
+    pipeline->display_program = build_compute_program(display_source);
+    if (!pipeline->display_program) return false;
     pipeline->render_program = build_render_program();
     if (!pipeline->init_program ||
         !pipeline->stage_program ||
@@ -542,6 +556,7 @@ void gpu_voice_pipeline_destroy(struct gpu_voice_pipeline **pipeline_pointer)
     if (pipeline->spectrum[0] || pipeline->spectrum[1])
         glDeleteBuffers(2, pipeline->spectrum);
     if (pipeline->init_program) glDeleteProgram(pipeline->init_program);
+    if (pipeline->display_program) glDeleteProgram(pipeline->display_program);
     if (pipeline->stage_program) glDeleteProgram(pipeline->stage_program);
     if (pipeline->render_program) glDeleteProgram(pipeline->render_program);
 
@@ -625,6 +640,20 @@ void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
     pipeline->center_imaginary ← center_imaginary;
 }
 
+void gpu_voice_pipeline_stabilize(struct gpu_voice_pipeline *pipeline, bool enabled)
+{
+    pipeline->stabilize = enabled;
+}
+
+static void prepare_voice_display(struct gpu_voice_pipeline *pipeline)
+{
+    glUseProgram(pipeline->display_program);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0U, pipeline->spectrum[0]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1U, pipeline->spectrum[1]);
+    glDispatchCompute(1U, 1U, 1U);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+}
+
 static enum gpu_voice_result render(
     struct gpu_voice_pipeline *pipeline,
     const float *samples,
@@ -637,9 +666,11 @@ static enum gpu_voice_result render(
     enum gpu_voice_result result = run_fft(pipeline, samples);
     if (result != GPU_VOICE_OK) return result;
 
+    bool stable = pipeline->stabilize && peak_width >= 0 && sample_count == 1024U;
+    if (stable) prepare_voice_display(pipeline);
     glUseProgram(pipeline->render_program);
-    glBindBufferBase(
-        GL_SHADER_STORAGE_BUFFER, 0U, pipeline->spectrum[0]);
+    glUniform1i(pipeline->render_stable, stable ? 1 : 0);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0U, pipeline->spectrum[stable ? 1 : 0]);
     glUniform1ui(pipeline->render_terms, (GLuint)pipeline->term_count);
     glUniform2f(pipeline->render_radius, pipeline->radius_x, pipeline->radius_y);
     glUniform2f(pipeline->render_center, pipeline->center_real, pipeline->center_imaginary);

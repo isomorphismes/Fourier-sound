@@ -13,7 +13,7 @@ struct voice_view {
     float width, height;
     unsigned int contacts;
     float x, y, span;
-    bool tap, waiting, held;
+    bool tap, waiting, held, raw;
     float down_x, down_y, tap_x, tap_y;
     int64_t down_time, tap_time;
 };
@@ -153,6 +153,10 @@ static int32_t voice_touch(struct voice_view *v, const AInputEvent *event)
     if (action == AMOTION_EVENT_ACTION_UP) {
         bool tapped = v->tap && now - v->down_time <= 250000000;
         if (v->tap && press_zoom_control(v)) tapped = false;
+#ifdef VOICE_STABLE_DISPLAY
+        else if (v->tap && now - v->down_time >= 600000000)
+            v->raw = !v->raw;
+#endif
         if (tapped && v->waiting && now - v->tap_time <= 320000000 &&
             hypotf(x - v->tap_x, y - v->tap_y) <= 2.0f * slop) {
             place_view(v, 1.0f, 0.0f, 0.0f);

@@ -50,11 +50,13 @@ static int32_t handle_touch(struct android_app *app, AInputEvent *event)
         }
     }
     float zoom = v->zoom, real = v->real, imaginary = v->imaginary;
-    bool was_held = v->held;
+    bool was_held = v->held, was_raw = v->raw;
     int32_t handled = voice_touch(v, event);
     if (was_held != v->held) change_hold(a);
     bool changed = v->zoom != zoom || v->real != real || v->imaginary != imaginary;
-    if (v->held && (!was_held || changed) && !render_voice(a)) {
+    /* Redraw immediately even between audio callbacks. */
+    if (a->has_display && (changed || was_raw != v->raw || (v->held && !was_held))
+        && !render_voice(a)) {
         release_display(a);
         start_if_ready(a);
     }

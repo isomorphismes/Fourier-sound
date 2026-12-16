@@ -30,6 +30,7 @@ void gpu_voice_pipeline_destroy(struct gpu_voice_pipeline **pipeline);
 
 /* At the origin, zoom 0.4 fits the disk and zoom 1 restores the original
  * rectangle. The caller selects the samples. Held selects the play icon. */
+void gpu_voice_pipeline_stabilize(struct gpu_voice_pipeline *pipeline, bool enabled);
 void gpu_voice_pipeline_view(struct gpu_voice_pipeline *pipeline,
     float zoom, float center_real, float center_imaginary, bool held);
 

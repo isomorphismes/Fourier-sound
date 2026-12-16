@@ -6,6 +6,7 @@
 #include "framing.h"
 #include "gpu_voice_pipeline.h"
 #include "voice_level.h"
+#define VOICE_STABLE_DISPLAY 1
 #include "voice_view.h"
 #include "pcm_block.h"
 
@@ -86,6 +87,7 @@ static bool render_voice(struct application *a)
         return false;
 
     if (!prepare_gpu(a)) return false;
+    gpu_voice_pipeline_stabilize(a->gpu, !a->view.raw);
     gpu_voice_pipeline_view(a->gpu, a->view.zoom, a->view.real, a->view.imaginary, a->view.held);
     enum gpu_voice_result result =
         gpu_voice_pipeline_render_live(a->gpu, samples, SAMPLE_COUNT,
@@ -202,7 +204,7 @@ void android_main(struct android_app *app)
     app->onAppCmd = command;
     app->onInputEvent = handle_touch;
 
-    LOG("VOICE_APP started path=gpu-resident");
+    LOG("VOICE_APP started path=gpu-resident version=13 display=peak-relative");
     while (!app->destroyRequested) {
         struct android_poll_source *source = NULL;
         int ident = ALooper_pollOnce(-1, NULL, NULL, (void **)&source);
