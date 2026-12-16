@@ -13,6 +13,7 @@
 #include "charcoal.h"
 #include "voice_level.h"
 #include "voice_view.h"
+#include "voice_controls.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -288,6 +289,17 @@ static void draw_voice_levels(struct rgb24 *pixels,
     }
 }
 
+static void draw_zoom_controls(struct rgb24 *pixels, float zoom)
+{
+    uint32_t bits[32];
+    voice_control_bits(zoom, bits);
+    for (unsigned int y = 0U; y < 16U; ++y)
+        for (unsigned int x = 0U; x < 64U; ++x) {
+            uint8_t gray = (uint8_t)voice_control_gray(bits, x, y);
+            pixels[(14U + y) * RENDER_WIDTH + 16U + x] = (struct rgb24){gray, gray, gray};
+        }
+}
+
 static bool render_voice(struct application *a)
 {
     if (!a->validation_passed) return false;
@@ -300,6 +312,7 @@ static bool render_voice(struct application *a)
     struct rgb24 pixels[RENDER_PIXELS];
     if (!render_spectral_field(coefficients, &a->view, pixels)) return false;
     draw_voice_levels(pixels, coefficients, voice_peak_width(a->peak));
+    draw_zoom_controls(pixels, a->view.zoom);
 
     enum native_window_output_result result = android_window_present_rgb24(
         a->app->window, pixels, RENDER_WIDTH, RENDER_HEIGHT, RENDER_PIXELS);

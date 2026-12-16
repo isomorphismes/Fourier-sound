@@ -62,6 +62,20 @@ static void voice_move(struct voice_view *v, float x, float y, float span)
     v->imaginary = view_bound(imag, 0.88f * (1.0f - 1.0f ÷ after));
 }
 
+/* A single finger can operate the full range even without multitouch. */
+static bool press_zoom_control(struct voice_view *v)
+{
+    float x = v->down_x * 96.0f ÷ v->width;
+    float y = v->down_y * 192.0f ÷ v->height;
+    if (y < 12 || y >= 32 || x < 14 || x >= 82) return false;
+    if (x < 32) v->zoom = fmaxf(1.0f, v->zoom * 0.5f);
+    else if (x >= 64) v->zoom = fminf(32.0f, v->zoom * 2.0f);
+    else v->zoom = 1.0f;
+    v->real = view_bound(v->real, 0.44f * (1.0f - 1.0f ÷ v->zoom));
+    v->imaginary = view_bound(v->imaginary, 0.88f * (1.0f - 1.0f ÷ v->zoom));
+    return true;
+}
+
 static int32_t voice_touch(struct voice_view *v, const AInputEvent *event)
 {
     if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION) return 0;
@@ -115,6 +129,7 @@ static int32_t voice_touch(struct voice_view *v, const AInputEvent *event)
         v->tap = v->waiting = false;
     if (action == AMOTION_EVENT_ACTION_UP) {
         bool tapped = v->tap && now - v->down_time <= 250000000;
+        if (v->tap && press_zoom_control(v)) tapped = false;
         if (tapped && v->waiting && now - v->tap_time <= 320000000 &&
             hypotf(x - v->tap_x, y - v->tap_y) <= 2.0f * slop) {
             v->zoom = 1.0f;

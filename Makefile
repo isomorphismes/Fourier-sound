@@ -369,11 +369,11 @@ $(BUILD)/measured/$(1)/gpu/libfourier_voice.so: $(BUILD)/android/$(1)/voice-gpu/
 	cp $$< $$@
 	$(TOOLCHAIN)/llvm-strip --strip-unneeded $$@
 
-$(BUILD)/fourier-voice-cpu-$(1)-v10.apk: $(BUILD)/measured/$(1)/cpu/libfourier_voice.so android/VoiceManifest.xml $(CHARCOAL_RESOURCES)
-	$(call package_native,org.isomorphismes.fouriersound.voice,10,0.10.0,android/VoiceManifest.xml,$(BUILD)/measured/$(1)/cpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-cpu-$(1)-v10.apk)
+$(BUILD)/fourier-voice-cpu-$(1)-v11.apk: $(BUILD)/measured/$(1)/cpu/libfourier_voice.so android/VoiceManifest.xml $(CHARCOAL_RESOURCES)
+	$(call package_native,org.isomorphismes.fouriersound.voice,11,0.11.0,android/VoiceManifest.xml,$(BUILD)/measured/$(1)/cpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-cpu-$(1)-v11.apk)
 
-$(BUILD)/fourier-voice-gpu-$(1)-v10.apk: $(BUILD)/measured/$(1)/gpu/libfourier_voice.so android/GpuVoiceManifest.xml $(CHARCOAL_RESOURCES)
-	$(call package_native,org.isomorphismes.fouriersound.voice,10,0.10.0-gpu,android/GpuVoiceManifest.xml,$(BUILD)/measured/$(1)/gpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-gpu-$(1)-v10.apk)
+$(BUILD)/fourier-voice-gpu-$(1)-v11.apk: $(BUILD)/measured/$(1)/gpu/libfourier_voice.so android/GpuVoiceManifest.xml $(CHARCOAL_RESOURCES)
+	$(call package_native,org.isomorphismes.fouriersound.voice,11,0.11.0-gpu,android/GpuVoiceManifest.xml,$(BUILD)/measured/$(1)/gpu/libfourier_voice.so,$(1),$(BUILD)/fourier-voice-gpu-$(1)-v11.apk)
 
 $(BUILD)/freestanding/$(1)/polynomial.s: fourier/ick_polynomial_leaf.c
 	mkdir -p $$(@D)
@@ -386,7 +386,7 @@ $(BUILD)/freestanding/$(1)/polynomial.o: $(BUILD)/freestanding/$(1)/polynomial.s
 	$(TOOLCHAIN)/llvm-readelf -r $$@ > $$@.relocations
 
 .PHONY: measured-$(1)
-measured-$(1): $(BUILD)/fourier-voice-cpu-$(1)-v10.apk $(BUILD)/fourier-voice-gpu-$(1)-v10.apk $(BUILD)/freestanding/$(1)/polynomial.o
+measured-$(1): $(BUILD)/fourier-voice-cpu-$(1)-v11.apk $(BUILD)/fourier-voice-gpu-$(1)-v11.apk $(BUILD)/freestanding/$(1)/polynomial.o
 	$(TOOLCHAIN)/llvm-readelf -d $(BUILD)/measured/$(1)/cpu/libfourier_voice.so > $(BUILD)/measured/$(1)/cpu/dynamic.txt
 	$(TOOLCHAIN)/llvm-readelf -d $(BUILD)/measured/$(1)/gpu/libfourier_voice.so > $(BUILD)/measured/$(1)/gpu/dynamic.txt
 	$(TOOLCHAIN)/llvm-nm -D --undefined-only $(BUILD)/measured/$(1)/cpu/libfourier_voice.so > $(BUILD)/measured/$(1)/cpu/undefined.txt
@@ -394,7 +394,7 @@ measured-$(1): $(BUILD)/fourier-voice-cpu-$(1)-v10.apk $(BUILD)/fourier-voice-gp
 	! grep -E 'glMapBufferRange|glReadPixels|fourier_fft_real_radix2' $(BUILD)/measured/$(1)/gpu/undefined.txt
 	grep -F 'glDispatchCompute' $(BUILD)/measured/$(1)/gpu/undefined.txt
 	printf 'artifact\tbytes\n' > $(BUILD)/measured/$(1)/sizes.tsv
-	stat --printf='%n\t%s\n' $(BUILD)/android/$(1)/voice-staging/lib/$(1)/libfourier_voice.so $(BUILD)/android/$(1)/voice-gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so $(BUILD)/measured/$(1)/gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so.debug $(BUILD)/measured/$(1)/gpu/libfourier_voice.so.debug $(BUILD)/fourier-voice-cpu-$(1)-v10.apk $(BUILD)/fourier-voice-gpu-$(1)-v10.apk >> $(BUILD)/measured/$(1)/sizes.tsv
+	stat --printf='%n\t%s\n' $(BUILD)/android/$(1)/voice-staging/lib/$(1)/libfourier_voice.so $(BUILD)/android/$(1)/voice-gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so $(BUILD)/measured/$(1)/gpu/libfourier_voice.so $(BUILD)/measured/$(1)/cpu/libfourier_voice.so.debug $(BUILD)/measured/$(1)/gpu/libfourier_voice.so.debug $(BUILD)/fourier-voice-cpu-$(1)-v11.apk $(BUILD)/fourier-voice-gpu-$(1)-v11.apk >> $(BUILD)/measured/$(1)/sizes.tsv
 endef
 
 $(eval $(call measured_abi,armeabi-v7a,armv7a-linux-androideabi26-clang,$(ARMV7_TARGET_FLAGS),$(ICK_ARMV7)))
@@ -407,7 +407,7 @@ $(eval $(call measured_abi,x86_64,x86_64-linux-android26-clang,-march=x86-64,$(I
 GPU_HOST_HEADERS ?=
 GPU_HOST_LIBS ?= -lEGL -lGLESv2
 GPU_REFERENCE_PCM ?=
-$(BUILD)/gpu-reference-test: tests/gpu_reference_test.c render/android/gpu_voice_pipeline.c render/android/gpu_voice_pipeline.h fourier/dft.c fourier/framing.c fourier/complex_field.c render/wegert.c
+$(BUILD)/gpu-reference-test: tests/gpu_reference_test.c render/voice_controls.h render/android/gpu_voice_pipeline.c render/android/gpu_voice_pipeline.h fourier/dft.c fourier/framing.c fourier/complex_field.c render/wegert.c
 	mkdir -p $(@D)
 	$(CC) -std=c17 $(CFLAGS) $(WARN) -DFOURIER_GPU_DIAGNOSTICS -DEGL_NO_PLATFORM_SPECIFIC_TYPES -Itests/fake $(INCLUDES) $(GPU_HOST_HEADERS) $< render/android/gpu_voice_pipeline.c fourier/dft.c fourier/framing.c fourier/complex_field.c render/wegert.c $(GPU_HOST_LIBS) -lm -o $@
 

@@ -67,7 +67,8 @@ native window. The separate `android/native_main.c` remains the simpler
 microphone acceptance program. Both are native-only Android applications
 without application DEX; neither is presently libc-free.
 
-In Fourier Voice v10, spread two fingers to zoom in around their midpoint.
+In Fourier Voice v11, tap + or − to double or halve magnification. Tap the
+number to reset. Spread two fingers to zoom in around their midpoint.
 Pinch to zoom out, drag with one finger to pan, and double-tap to return
 to the full field. Both renderers evaluate the live polynomial over the
 selected region at 1× to 32×. The spectrum and peak meter stay fixed.

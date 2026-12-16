@@ -16,6 +16,7 @@ struct android_app {
     ANativeActivity *activity;
     ALooper *looper;
     ANativeWindow *window;
+    ARect contentRect;
     int destroyRequested;
 };
 enum {

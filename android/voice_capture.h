@@ -11,6 +11,16 @@ static int32_t handle_touch(struct android_app *app, AInputEvent *event)
     struct application *a = app->userData;
     if (!a || !a->focused || !a->window_ready || !a->resumed) return 0;
     struct voice_view *v = &a->view;
+    /* Some windows report the reduced render buffer during creation.
+     * Recover touch coordinates from Android's content rectangle. */
+    if (v->width <= 96.0f || v->height <= 192.0f) {
+        if (app->contentRect.right > 96 && app->contentRect.bottom > 192) {
+            v->width = (float)app->contentRect.right;
+            v->height = (float)app->contentRect.bottom;
+        } else if (v->width <= 0 || v->height <= 0) {
+            voice_window(v, app->window);
+        }
+    }
     float zoom = v->zoom, real = v->real, imaginary = v->imaginary;
     int32_t handled = voice_touch(v, event);
     if (v->zoom != zoom || v->real != real || v->imaginary != imaginary)

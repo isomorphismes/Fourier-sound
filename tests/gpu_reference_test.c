@@ -12,6 +12,7 @@
 #include "framing.h"
 #include "complex_field.h"
 #include "wegert.h"
+#include "voice_controls.h"
 
 #define COUNT 1024U
 #define WIDTH 32U
@@ -114,6 +115,16 @@ static void check(struct gpu_voice_pipeline *pipeline, unsigned int fixture,
 
 /* For these exact tones a periodic Hann puts half the centre coefficient
  * in either neighbour. Predict those heights without using the GPU FFT. */
+static bool check_controls(const unsigned char pixel[4], unsigned int x, unsigned int y, float zoom)
+{
+    if (x < 16U || x >= 80U || y < 162U || y > 177U) return false;
+    uint32_t bits[32];
+    voice_control_bits(zoom, bits);
+    unsigned int gray = voice_control_gray(bits, x - 16U, 177U - y);
+    assert(pixel[0] == gray && pixel[1] == gray && pixel[2] == gray && pixel[3] == 255);
+    return true;
+}
+
 static void check_live(struct gpu_voice_pipeline *pipeline, unsigned int bin,
                        double amplitude, unsigned int rows, unsigned int peak_width)
 {
@@ -138,6 +149,7 @@ static void check_live(struct gpu_voice_pipeline *pipeline, unsigned int bin,
     const unsigned char bar[] = {168, 213, 186, 255};
     for (unsigned int y = 0U; y < 192U; ++y) {
         for (unsigned int x = 0U; x < 96U; ++x) {
+            if (check_controls(live[y][x], x, y, 1.0f)) continue;
             const unsigned char *expected = plain[y][x];
             if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) {
                 expected = charcoal;
@@ -181,6 +193,7 @@ static void check_view(struct gpu_voice_pipeline *pipeline)
     assert(memcmp(original, zoomed, sizeof(original)) != 0);
     for (unsigned int y ← 0U; y < 192U; ++y) {
         for (unsigned int x ← 0U; x < 96U; ++x) {
+            if (check_controls(zoomed[y][x], x, y, 8.0f)) continue;
             if (x >= 1U && x <= 94U && y >= 4U && y <= 21U) {
                 assert(memcmp(original[y][x], zoomed[y][x], 4U) == 0);
                 continue;

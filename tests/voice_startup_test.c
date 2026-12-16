@@ -338,6 +338,21 @@ static void check_view(struct application *a)
     voice_move(v, 100.0f, 200.0f, 2.0f);
     assert(v->zoom == 1 && v->real == 0 && v->imaginary == 0);
     voice_cancel(v);
+    v->width = 96;
+    v->height = 192;
+    app->contentRect = (ARect){0, 0, 400, 800};
+    const float taps[] = {300, 300, 100, 200};
+    const float expected_zoom[] = {2, 4, 2, 1};
+    for (unsigned int i = 0U; i < 4U; ++i) {
+        e.x[0] = taps[i];
+        e.y[0] = 92;
+        e.action = AMOTION_EVENT_ACTION_DOWN;
+        assert(handle_touch(app, &e));
+        e.action = AMOTION_EVENT_ACTION_UP;
+        assert(handle_touch(app, &e));
+        assert(v->zoom == expected_zoom[i]);
+    }
+    puts("PASS zoom buttons and reduced window recovery");
     puts("PASS off-center pinch, pointer handoff, pan, cancel, double-tap reset and bounds");
 }
 
