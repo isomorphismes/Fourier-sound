@@ -20,7 +20,7 @@
 #define READ_FRAMES 512U
 #define RENDER_WIDTH 96
 #define RENDER_HEIGHT 192
-#define FRAME_INTERVAL_MS 200
+#define FRAME_INTERVAL_MS 50
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "FourierVoice", __VA_ARGS__)
 
 bool microphone_permission(ANativeActivity *activity);
@@ -289,5 +289,7 @@ void android_main(struct android_app *app)
 
     close_input(&a);
     close_gpu(&a);
+    app->onAppCmd = NULL;
+    app->userData = NULL;
     LOG("VOICE_APP stopped");
 }

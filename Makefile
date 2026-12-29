@@ -133,12 +133,18 @@ $(BUILD)/voice-startup-ick-test: $(VOICE_STARTUP_TEST_SOURCES) android/voice_mai
 	mkdir -p $(@D)
 	$(CC) -std=c17 $(CFLAGS) $(WARN) -DFOURIER_USE_ICK_POLYNOMIAL -DFOURIER_ICK_VERIFY -Itests/fake $(INCLUDES) $(VOICE_STARTUP_TEST_SOURCES) -lm -o $@
 
-test: $(BUILD)/voice-startup-test $(BUILD)/voice-startup-ick-test
+GPU_STARTUP_TEST_SOURCES = tests/voice_startup_test.c fourier/framing.c fourier/pcm_block.c audio/interface/audio_result.c
+$(BUILD)/gpu-startup-test: $(GPU_STARTUP_TEST_SOURCES) android/gpu_voice_main.c $(HEADERS) tests/fake/android/log.h tests/fake/android_native_app_glue.h
+	mkdir -p $(@D)
+	$(CC) -std=c17 $(CFLAGS) $(WARN) -DFOURIER_TEST_GPU -Itests/fake $(INCLUDES) $(GPU_STARTUP_TEST_SOURCES) -lm -o $@
+
+test: $(BUILD)/voice-startup-test $(BUILD)/voice-startup-ick-test $(BUILD)/gpu-startup-test
 
 test: $(BUILD)/complex-plot-test $(BUILD)/pcm-test $(BUILD)/backend-test $(BUILD)/output-backend-test $(BUILD)/speaker-input-test $(BUILD)/render-test $(BUILD)/fft-test $(BUILD)/framing-test $(BUILD)/voice-signal-test $(BUILD)/ick-polynomial-leaf-test $(BUILD)/rgb24-rgba8888-test $(BUILD)/native-window-output-test
 	$(BUILD)/complex-plot-test
 	$(BUILD)/voice-startup-test
 	$(BUILD)/voice-startup-ick-test
+	$(BUILD)/gpu-startup-test
 	$(BUILD)/pcm-test
 	$(BUILD)/sparse-series-test
 	$(BUILD)/backend-test

@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <GLES3/gl31.h>
 #include "gpu_voice_pipeline.h"
 #include "dft.h"
@@ -34,6 +35,9 @@ int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *window,
     abort(); /* The host test must use its diagnostic pbuffer. */
 }
 
+static unsigned char silence[WIDTH * HEIGHT * 4U];
+static unsigned char low_tone[WIDTH * HEIGHT * 4U];
+
 static void check(struct gpu_voice_pipeline *pipeline, unsigned int fixture,
                   const float *recorded)
 {
@@ -50,6 +54,8 @@ static void check(struct gpu_voice_pipeline *pipeline, unsigned int fixture,
         case 3: samples[n] = (float)(0.5 * cos(8.0 * phase)); break;
         case 4: samples[n] = (float)(0.25 * sin(16.0 * phase)); break;
         case 5: samples[n] = (float)(0.2 + 0.5 * cos(phase) + 0.25 * sin(3.0 * phase)); break;
+        case 9: samples[n] = (float)(0.5 * cos(phase)); break;
+        case 10: samples[n] = (float)(0.5 * sin(phase)); break;
         default: samples[n] = (float)((double)(random >> 8U) ÷ 16777216.0 - 0.5); break;
         }
         if (recorded) samples[n] = recorded[n];
@@ -73,6 +79,24 @@ static void check(struct gpu_voice_pipeline *pipeline, unsigned int fixture,
     unsigned char rgba[WIDTH * HEIGHT * 4U];
     glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     assert(glGetError() == GL_NO_ERROR);
+    if (fixture == 0U) memcpy(silence, rgba, sizeof(rgba));
+    if (fixture == 1U) {
+        /* The normalized FFT retains DC. The display explicitly drops it.
+         * Do not let tiny nonzero DFT residuals exempt every output pixel. */
+        assert(fabs((double)pairs[0] - 0.25) < 2.0e-6);
+        assert(fabs((double)pairs[1]) < 2.0e-6);
+        assert(memcmp(silence, rgba, sizeof(rgba)) == 0);
+        for (size_t k = 1U; k < COUNT; ++k)
+            reference[k] = (struct complex_value){0.0, 0.0};
+    }
+    if (fixture == 9U) {
+        assert(memcmp(silence, rgba, sizeof(rgba)) != 0);
+        memcpy(low_tone, rgba, sizeof(rgba));
+    }
+    if (fixture == 10U) {
+        assert(memcmp(silence, rgba, sizeof(rgba)) != 0);
+        assert(memcmp(low_tone, rgba, sizeof(rgba)) != 0);
+    }
     reference[0] = (struct complex_value){0.0, 0.0};
     size_t compared = 0U, excluded = 0U;
     unsigned int max_channel_error = 0U;
@@ -108,7 +132,8 @@ static void check(struct gpu_voice_pipeline *pipeline, unsigned int fixture,
     printf("HOST_TESTED fixture=%u coefficient_max_error=%.9g color_max_byte_error=%u compared=%zu boundary_or_small_value_exclusions=%zu\n",
            fixture, max_error, max_channel_error, compared, excluded);
     assert(max_channel_error <= 2U);
-    if (fixture == 0U || fixture == 2U || fixture >= 5U) assert(compared > 100U);
+    assert(compared > 100U);
+    if (fixture <= 1U) assert(compared == WIDTH * HEIGHT && excluded == 0U);
 }
 
 int main(int argc, char **argv)
@@ -131,6 +156,8 @@ int main(int argc, char **argv)
         assert(fclose(file) == 0);
         check(pipeline, 8U, samples);
     }
+    check(pipeline, 9U, NULL);
+    check(pipeline, 10U, NULL);
     gpu_voice_pipeline_destroy(&pipeline);
     assert(!pipeline);
     puts("PASS host driver FFT/SSBO/polynomial/Wegert comparison; physical PowerVR/Mali execution NOT_RUN");
