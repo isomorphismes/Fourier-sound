@@ -135,12 +135,26 @@ $(BUILD)/voice-startup-ick-test: $(VOICE_STARTUP_TEST_SOURCES) android/voice_mai
 	mkdir -p $(@D)
 	$(CC) -std=c17 $(CFLAGS) $(WARN) -DFOURIER_USE_ICK_POLYNOMIAL -DFOURIER_ICK_VERIFY -Itests/fake $(INCLUDES) $(VOICE_STARTUP_TEST_SOURCES) -lm -o $@
 
-test: $(BUILD)/voice-startup-test $(BUILD)/voice-startup-ick-test
+GPU_STARTUP_TEST_SOURCES = tests/voice_startup_test.c fourier/framing.c fourier/pcm_block.c audio/interface/audio_result.c
+$(BUILD)/gpu-startup-test: $(GPU_STARTUP_TEST_SOURCES) android/gpu_voice_main.c $(HEADERS) tests/fake/android/log.h tests/fake/android_native_app_glue.h
+	mkdir -p $(@D)
+	$(CC) -std=c17 $(CFLAGS) $(WARN) -DFOURIER_TEST_GPU -Itests/fake $(INCLUDES) $(GPU_STARTUP_TEST_SOURCES) -lm -o $@
+
+DIAGNOSTIC_WINDOW = tests/diagnostic_window_test.c render/android/native_window_output.c render/rgb24_rgba8888.c
+$(BUILD)/microphone-window-test: $(DIAGNOSTIC_WINDOW) android/native_main.c tests/native_window_output_test.c tests/backend_test.c audio/android/aaudio_input.c $(COMMON) $(HEADERS)
+	mkdir -p $(@D)
+	$(CC) -std=c17 $(CFLAGS) $(WARN) $(INCLUDES) -Itests/fake $(DIAGNOSTIC_WINDOW) audio/android/aaudio_input.c $(COMMON) -pthread -lm -o $@
+$(BUILD)/speaker-window-test: $(DIAGNOSTIC_WINDOW) android/speaker_main.c tests/native_window_output_test.c tests/output_backend_test.c audio/android/aaudio_output.c audio/interface/speaker_input.c audio/interface/audio_result.c $(HEADERS)
+	mkdir -p $(@D)
+	$(CC) -std=c17 $(CFLAGS) $(WARN) $(INCLUDES) -Itests/fake -DSPEAKER_DIAGNOSTIC $(DIAGNOSTIC_WINDOW) audio/android/aaudio_output.c audio/interface/speaker_input.c audio/interface/audio_result.c -lm -o $@
+
+test: $(BUILD)/microphone-window-test $(BUILD)/speaker-window-test $(BUILD)/voice-startup-test $(BUILD)/voice-startup-ick-test $(BUILD)/gpu-startup-test
 
 test: $(BUILD)/complex-plot-test $(BUILD)/pcm-test $(BUILD)/backend-test $(BUILD)/output-backend-test $(BUILD)/speaker-input-test $(BUILD)/render-test $(BUILD)/fft-test $(BUILD)/framing-test $(BUILD)/voice-signal-test $(BUILD)/ick-polynomial-leaf-test $(BUILD)/rgb24-rgba8888-test $(BUILD)/native-window-output-test
 	$(BUILD)/complex-plot-test
 	$(BUILD)/voice-startup-test
 	$(BUILD)/voice-startup-ick-test
+	$(BUILD)/gpu-startup-test
 	$(BUILD)/pcm-test
 	$(BUILD)/sparse-series-test
 	$(BUILD)/backend-test
@@ -153,6 +167,8 @@ test: $(BUILD)/complex-plot-test $(BUILD)/pcm-test $(BUILD)/backend-test $(BUILD
 	$(BUILD)/ick-polynomial-leaf-test
 	$(BUILD)/rgb24-rgba8888-test
 	$(BUILD)/native-window-output-test
+	$(BUILD)/microphone-window-test
+	$(BUILD)/speaker-window-test
 
 # Owned C is parsed by ICK. The NDK supplies Bionic headers, assembly, linking,
 # platform libraries, and unchanged upstream native_app_glue.
