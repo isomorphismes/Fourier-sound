@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <android/log.h>
+#include "charcoal_window.h"
 #include <android_native_app_glue.h>
 #include "audio_output.h"
 #include "speaker_input.h"
@@ -69,7 +70,7 @@ static bool make_acceptance_input(struct application *a)
      * second contains an exact 440 cycles, so looping has no boundary click. */
     const double tau = 6.283185307179586476925286766559;
     for (size_t i = 0; i < frames; ++i) {
-        double phase = tau * 440.0 * (double)i / (double)a->properties.sample_rate;
+        double phase = tau * 440.0 * (double)i ÷ (double)a->properties.sample_rate;
         a->acceptance_signal[i] = (float)(0.20 * sin(phase));
     }
     return speaker_input_set(&a->input, a->acceptance_signal, frames, true);
@@ -115,6 +116,10 @@ static void command(struct android_app *app, int32_t code)
 {
     struct application *a = app->userData;
     switch (code) {
+    case APP_CMD_INIT_WINDOW:
+        if (fourier_charcoal_window(app->window)) LOG("CHARCOAL_FRAME speaker diagnostic");
+        else LOG("CHARCOAL_FRAME_ERROR speaker diagnostic");
+        break;
     case APP_CMD_RESUME:
         a->resumed = true;
         start_if_ready(a);
